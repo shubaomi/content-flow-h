@@ -11,10 +11,15 @@ import { ALL_SHOOTING_FORMATS } from '@/types'
 
 const formatSet = new Set<string>(ALL_SHOOTING_FORMATS)
 const activeStatuses = new Set<VideoStatus>(['topic', 'scripting', 'review', 'filming', 'editing'])
+const productionReadyStatuses = new Set(['auto_ready', 'user_promoted'])
 
 export function parseContentFlowImport(input: unknown): ContentFlowImportPayload {
   const source = readRecord(input)
   const payload = readRecord(source.contentFlowImport ?? source)
+  const productionDisposition = readProductionDisposition(payload.productionDisposition ?? source.productionDisposition)
+  if (productionDisposition && !productionReadyStatuses.has(productionDisposition.status)) {
+    throw new Error(`稿件当前状态为 ${productionDisposition.status}，尚未通过质量门或人工采用，不能进入 ContentFlow`)
+  }
   const commercialIntent = readCommercialIntent(payload.commercialIntent ?? source.commercialIntent)
   const topicTitle = readRequiredString(payload, 'topicTitle')
   const videoTitle = readRequiredString(payload, 'videoTitle')
@@ -30,6 +35,8 @@ export function parseContentFlowImport(input: unknown): ContentFlowImportPayload
     notes: appendCommercialIntentNote(readOptionalString(payload, 'notes'), commercialIntent),
     shootingFormats,
     commercialIntent,
+    packetIdentity: readPacketIdentity(payload.packetIdentity ?? source.identity ?? source.packetIdentity),
+    productionDisposition,
   }
 }
 
@@ -66,6 +73,10 @@ export function buildContentFlowSnapshot(data: AppData): ContentFlowStateSnapsho
       activeVideoCount: activeVideos.length,
       pendingCoverCount: activeVideos.filter(video => !video.hasCoverPortrait && !video.hasCoverLandscape).length,
       platformStatusCounts,
+      candidateCount: activeVideos.filter(video => video.productionState === 'candidate' || !video.productionState).length,
+      readyReserveCount: activeVideos.filter(video => video.productionState === 'ready_reserve').length,
+      dailyFocusCount: activeVideos.filter(video => video.productionState === 'daily_focus').length,
+      inProductionCount: activeVideos.filter(video => video.status === 'filming' || video.status === 'editing').length,
     },
     activeVideos,
     stuckItems: activeVideos.filter(video => video.status === 'topic' || video.status === 'scripting'),
@@ -101,6 +112,40 @@ function toVideoEvidence(video: Video) {
     statusHistory: video.statusHistory.slice(-6),
     createdAt: video.createdAt,
     updatedAt: video.updatedAt,
+    productionState: video.status === 'filming' || video.status === 'editing' ? 'in_production' : video.productionState,
+    qualityStatus: video.qualityStatus,
+    packetId: video.packetId,
+    packetVersion: video.packetVersion,
+    packetContentHash: video.packetContentHash,
+    editorialStatus: video.editorialStatus,
+    editorialScore: video.editorialScore,
+  }
+}
+
+function readPacketIdentity(value: unknown): ContentFlowImportPayload['packetIdentity'] {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const record = value as Record<string, unknown>
+  const packetId = readStringValue(record.packetId)
+  const packetVersion = Number(record.packetVersion ?? record.version)
+  if (!packetId || !Number.isInteger(packetVersion) || packetVersion < 1) return undefined
+  return {
+    packetId,
+    packetVersion,
+    contentHash: readStringValue(record.contentHash),
+  }
+}
+
+function readProductionDisposition(value: unknown): ContentFlowImportPayload['productionDisposition'] {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const record = value as Record<string, unknown>
+  const status = readStringValue(record.status)
+  if (!status) throw new Error('productionDisposition 缺少 status')
+  return {
+    status: status as NonNullable<ContentFlowImportPayload['productionDisposition']>['status'],
+    productionLayer: readStringValue(record.productionLayer) as NonNullable<ContentFlowImportPayload['productionDisposition']>['productionLayer'],
+    reason: readStringValue(record.reason),
+    decidedBy: readStringValue(record.decidedBy),
+    decidedAt: readStringValue(record.decidedAt),
   }
 }
 

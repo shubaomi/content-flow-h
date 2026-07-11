@@ -61,6 +61,10 @@ try {
   assert.equal(metrics[0].videoId, "vid_001");
   assert.equal(metrics[0].completionRate, 12.5);
   assert.equal(metrics[0].plays, 1200);
+  assert.equal(metrics[0].evidenceStatus, "observed");
+  assert.equal(metrics[0].provenance.sourceType, "official-platform-export");
+  assert.equal(metrics[0].provenance.sourceFile, "douyin.csv");
+  assert.equal(metrics[0].provenance.confidence, "first-party-export");
   assert.equal(videos[0].platforms[0].platform, "douyin");
   assert.equal(videos[0].platforms[0].status, "published");
 

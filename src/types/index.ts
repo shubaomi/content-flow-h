@@ -9,6 +9,22 @@ export type VideoStatus =
   | 'published'
   | 'archived'
 
+export type ContentProductionState =
+  | 'candidate'
+  | 'ready_reserve'
+  | 'daily_focus'
+  | 'in_production'
+  | 'closed'
+
+export type PacketDispositionStatus =
+  | 'auto_ready'
+  | 'manual_decision'
+  | 'failed'
+  | 'user_promoted'
+  | 'rejected'
+  | 'skipped'
+  | 'discarded'
+
 export type TopicStatus = 'inspiration' | 'adopted' | 'in_progress' | 'done'
 
 export type PlatformPublishStatus = 'published' | 'violated' | 'skipped'
@@ -82,6 +98,13 @@ export interface Video {
   createdAt: string
   updatedAt: string
   notes?: string
+  productionState?: ContentProductionState
+  qualityStatus?: PacketDispositionStatus
+  packetId?: string
+  packetVersion?: number
+  packetContentHash?: string
+  editorialStatus?: string
+  editorialScore?: number
   coverPortrait?: string  // 竖屏封面文件扩展名（有值表示封面存在）
   coverLandscape?: string // 横屏封面文件扩展名（有值表示封面存在）
 }
@@ -129,6 +152,18 @@ export interface ContentFlowImportPayload {
   thumbnailNote?: string
   notes?: string
   shootingFormats: ShootingFormat[]
+  packetIdentity?: {
+    packetId: string
+    packetVersion: number
+    contentHash?: string
+  }
+  productionDisposition?: {
+    status: PacketDispositionStatus
+    productionLayer?: ContentProductionState
+    reason?: string
+    decidedBy?: string
+    decidedAt?: string
+  }
   commercialIntent?: {
     stage?: string
     targetAudience?: string
@@ -151,6 +186,10 @@ export interface ContentFlowStateSnapshot {
     activeVideoCount?: number
     pendingCoverCount?: number
     platformStatusCounts?: Record<string, number>
+    candidateCount?: number
+    readyReserveCount?: number
+    dailyFocusCount?: number
+    inProductionCount?: number
   }
   activeVideos: Array<{
     id: string
@@ -178,6 +217,13 @@ export interface ContentFlowStateSnapshot {
     statusHistory?: StatusHistoryEntry[]
     createdAt?: string
     updatedAt: string
+    productionState?: ContentProductionState
+    qualityStatus?: PacketDispositionStatus
+    packetId?: string
+    packetVersion?: number
+    packetContentHash?: string
+    editorialStatus?: string
+    editorialScore?: number
   }>
   stuckItems: Array<{
     id: string
@@ -225,6 +271,13 @@ export interface VideoMetrics {
   saves?: number
   follows?: number
   completionRate?: number
+  evidenceStatus?: 'observed' | 'insufficient-evidence'
+  provenance?: {
+    sourceType?: string
+    sourceFile?: string
+    importedAt?: string
+    confidence?: string
+  }
 }
 
 export interface AppSettings {

@@ -28,6 +28,18 @@ export function Dashboard() {
     [videos]
   )
 
+  const dailyFocus = useMemo(() =>
+    videos.filter(v => v.productionState === 'daily_focus' && v.status !== 'archived' && v.status !== 'published'),
+    [videos]
+  )
+
+  const readyReserve = useMemo(() =>
+    videos.filter(v => v.productionState === 'ready_reserve' && v.status !== 'archived' && v.status !== 'published'),
+    [videos]
+  )
+
+  const overWip = inProgress.length > 2
+
   const statusCounts = useMemo(() => {
     const counts: Record<VideoStatus, number> = {} as Record<VideoStatus, number>
     for (const s of VIDEO_STATUS_ORDER) {
@@ -108,8 +120,7 @@ export function Dashboard() {
     <PageContainer title="概览" subtitle={`${formatDate(new Date().toISOString())} · ${videos.length} 条视频`}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
 
-        {/* In-progress banner */}
-        {inProgress.length > 0 && (
+        {dailyFocus.length > 0 && (
           <div style={{
             borderRadius: 'var(--radius-lg)',
             border: '1px solid var(--accent-light)',
@@ -117,7 +128,39 @@ export function Dashboard() {
             padding: 16,
           }}>
             <p style={{ fontSize: 11, fontWeight: 700, color: 'var(--accent)', marginBottom: 12, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-              进行中 · {inProgress.length} 条
+              今日焦点 · 先推进这一条
+            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {dailyFocus.slice(0, 2).map(v => (
+                <button
+                  key={v.id}
+                  onClick={() => navigate(`/videos/${v.id}`)}
+                  style={{
+                    display: 'flex', alignItems: 'center', gap: 12,
+                    cursor: 'pointer', padding: '8px 10px',
+                    borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-subtle)',
+                    background: 'var(--bg-surface)', textAlign: 'left', width: '100%',
+                  }}
+                >
+                  <StatusBadge status={v.status} />
+                  <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{v.title}</span>
+                  <span style={{ fontSize: 11, color: 'var(--text-tertiary)', flexShrink: 0 }}>{fromNow(v.updatedAt)}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* In-progress banner */}
+        {inProgress.length > 0 && (
+          <div style={{
+            borderRadius: 'var(--radius-lg)',
+            border: `1px solid ${overWip ? 'var(--status-review-text)' : 'var(--accent-light)'}`,
+            background: overWip ? 'var(--status-review-bg)' : 'var(--accent-subtle)',
+            padding: 16,
+          }}>
+            <p style={{ fontSize: 11, fontWeight: 700, color: overWip ? 'var(--status-review-text)' : 'var(--accent)', marginBottom: 12, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+              制作中 · {inProgress.length}/2 条{overWip ? ' · 请先完成或归档一条' : ''}
             </p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {inProgress.map(v => (
@@ -145,6 +188,9 @@ export function Dashboard() {
         {/* Stats grid */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 14 }}>
           {[
+            { label: '今日焦点', value: dailyFocus.length, sub: '主推内容', accent: true, path: '/videos' },
+            { label: '可录制储备', value: readyReserve.length, sub: '目标 3-5 条', accent: false, path: '/videos' },
+            { label: '正在制作', value: inProgress.length, sub: '上限 2 条', accent: overWip, path: '/kanban' },
             { label: '已发布', value: statusCounts.published, sub: '条视频', accent: true, path: '/videos' },
             { label: '本月新建', value: thisMonth.length, sub: '条视频', accent: false, path: '/kanban' },
             { label: '本月投放成本', value: formattedMonthlyPromotionCost, sub: '平台投放', accent: false, path: '/videos' },

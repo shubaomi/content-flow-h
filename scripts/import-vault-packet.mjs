@@ -1,9 +1,15 @@
 import crypto from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import {
+  productionStateForVideoStatus,
+  resolvePortfolioProductionState,
+} from "./lib/production-state.mjs";
 
 const VALID_SHOOTING_FORMATS = new Set(["landscape", "portrait", "talking", "demo", "talking_demo"]);
 const IMPORT_RESETTABLE_STATUSES = new Set(["topic", "scripting", "review"]);
+const PROTECTED_USER_WORK_STATUSES = new Set(["filming", "editing", "published", "archived"]);
+const PRODUCTION_READY_STATUSES = new Set(["auto_ready", "user_promoted"]);
 
 const args = parseArgs(process.argv.slice(2));
 const date = args.date || todayId();
@@ -37,10 +43,40 @@ if (isDiscardedImport(inputJson)) {
   }, null, 2));
   process.exit(0);
 }
+const productionGate = readProductionGate(inputJson);
+if (!productionGate.eligible) {
+  console.log(JSON.stringify({
+    ok: true,
+    date,
+    inputPath,
+    dataDir,
+    skipped: true,
+    intentionalSkip: true,
+    productionReady: false,
+    reason: "packet-not-production-ready",
+    dispositionStatus: productionGate.status,
+    productionLayer: productionGate.productionLayer,
+  }, null, 2));
+  process.exit(0);
+}
 const payload = parseContentFlowImport(inputJson);
 const packetReview = vaultDir ? await readJson(path.join(vaultDir, "packet-reviews", `${date}.json`), null) : null;
+const contentPortfolio = vaultDir ? await readJson(path.join(vaultDir, "state", "content-portfolio-latest.json"), null) : null;
+const portfolioProductionState = resolvePortfolioProductionState({
+  portfolio: contentPortfolio,
+  date,
+  payload,
+  importRelativePath,
+});
 payload.notes = appendPacketReviewNote(payload.notes, packetReview);
-const result = await importPacket({ dataDir, payload, importRelativePath, sourceHash });
+const result = await importPacket({
+  dataDir,
+  payload,
+  packetReview,
+  importRelativePath,
+  sourceHash,
+  portfolioProductionState,
+});
 
 console.log(JSON.stringify({
   ok: true,
@@ -50,7 +86,7 @@ console.log(JSON.stringify({
   ...result,
 }, null, 2));
 
-async function importPacket({ dataDir, payload, importRelativePath, sourceHash }) {
+async function importPacket({ dataDir, payload, packetReview, importRelativePath, sourceHash, portfolioProductionState }) {
   const timestamp = new Date().toISOString();
   const importMarker = `vault-import:${importRelativePath}`;
   const topicsPath = path.join(dataDir, "topics.json");
@@ -61,8 +97,13 @@ async function importPacket({ dataDir, payload, importRelativePath, sourceHash }
   const videos = await readJson(videosPath, []);
   const scripts = await readJson(scriptsPath, []);
 
-  let video = videos.find((item) => String(item.notes || "").includes(importMarker))
-    || videos.find((item) => normalizeTitle(item.title) === normalizeTitle(payload.videoTitle));
+  let video = payload.packetIdentity?.packetId
+    ? videos.find((item) => item.packetId === payload.packetIdentity.packetId)
+    : null;
+  video = video || videos.find((item) => String(item.notes || "").includes(importMarker));
+  if (!video && !payload.packetIdentity) {
+    video = videos.find((item) => normalizeTitle(item.title) === normalizeTitle(payload.videoTitle));
+  }
   const isNewVideo = !video;
 
   if (!video) {
@@ -77,6 +118,7 @@ async function importPacket({ dataDir, payload, importRelativePath, sourceHash }
       thumbnailNote: payload.thumbnailNote,
       description: payload.videoDescription,
       notes: appendImportMarker(payload.notes, importMarker, sourceHash),
+      ...videoPacketMetadata(payload, packetReview, portfolioProductionState),
       createdAt: timestamp,
       updatedAt: timestamp,
     };
@@ -125,22 +167,29 @@ async function importPacket({ dataDir, payload, importRelativePath, sourceHash }
   const wordCount = payload.scriptMarkdown.replace(/\s+/g, "").length;
   const nextStatus = isNewVideo || IMPORT_RESETTABLE_STATUSES.has(video.status) ? "review" : video.status || "review";
   const statusChanged = video.status !== nextStatus;
+  const protectUserWork = !isNewVideo && PROTECTED_USER_WORK_STATUSES.has(video.status);
 
-  topic.title = payload.topicTitle;
-  topic.description = payload.videoDescription;
+  if (!protectUserWork) {
+    topic.title = payload.topicTitle;
+    topic.description = payload.videoDescription;
+  }
   topic.status = topic.status === "done" ? topic.status : "in_progress";
-  topic.inspiration = appendImportMarker(payload.notes, importMarker, sourceHash);
+  topic.inspiration = appendImportMarker(protectUserWork ? topic.inspiration : payload.notes, importMarker, sourceHash);
   topic.linkedVideoId = video.id;
   topic.updatedAt = timestamp;
 
-  video.title = payload.videoTitle;
+  if (!protectUserWork) {
+    video.title = payload.videoTitle;
+    video.shootingFormats = payload.shootingFormats;
+    video.thumbnailNote = payload.thumbnailNote;
+    video.description = payload.videoDescription;
+  }
   video.status = nextStatus;
   video.topicId = topic.id;
   video.scriptId = script.id;
-  video.shootingFormats = payload.shootingFormats;
-  video.thumbnailNote = payload.thumbnailNote;
-  video.description = payload.videoDescription;
-  video.notes = appendImportMarker(payload.notes, importMarker, sourceHash);
+  video.notes = appendImportMarker(protectUserWork ? video.notes : payload.notes, importMarker, sourceHash);
+  Object.assign(video, videoPacketMetadata(payload, packetReview, portfolioProductionState));
+  video.productionState = productionStateForVideoStatus(video.status, video.productionState);
   video.updatedAt = timestamp;
   if (statusChanged) {
     video.statusHistory = [...(video.statusHistory || []), { status: nextStatus, changedAt: timestamp }];
@@ -148,13 +197,18 @@ async function importPacket({ dataDir, payload, importRelativePath, sourceHash }
 
   script.videoId = video.id;
   script.topicId = topic.id;
-  script.title = payload.videoTitle;
-  script.wordCount = wordCount;
-  script.estimatedDuration = Math.round(wordCount / 3.5);
-  script.updatedAt = timestamp;
+  if (!protectUserWork) {
+    script.title = payload.videoTitle;
+    script.wordCount = wordCount;
+    script.estimatedDuration = Math.round(wordCount / 3.5);
+    script.updatedAt = timestamp;
+    if (!isNewVideo) script.version = Math.max(Number(script.version) || 1, 1) + 1;
+  }
 
   await mkdir(path.join(dataDir, "scripts"), { recursive: true });
-  await writeFile(path.join(dataDir, "scripts", `${script.id}.md`), payload.scriptMarkdown, "utf8");
+  if (!protectUserWork) {
+    await writeFile(path.join(dataDir, "scripts", `${script.id}.md`), payload.scriptMarkdown, "utf8");
+  }
   await writeJson(topicsPath, topics);
   await writeJson(videosPath, videos);
   await writeJson(scriptsPath, scripts);
@@ -166,6 +220,11 @@ async function importPacket({ dataDir, payload, importRelativePath, sourceHash }
     scriptId: script.id,
     marker: importMarker,
     sourceHash,
+    productionReady: true,
+    dispositionStatus: payload.productionDisposition?.status || "legacy",
+    productionState: video.productionState,
+    scriptPreserved: protectUserWork,
+    protectedStatus: protectUserWork ? video.status : undefined,
   };
 }
 
@@ -182,7 +241,69 @@ function parseContentFlowImport(input) {
     notes: appendCommercialIntentNote(readOptionalString(payload, "notes"), commercialIntent),
     shootingFormats: readShootingFormats(payload.shootingFormats),
     commercialIntent,
+    packetIdentity: readPacketIdentity(payload.packetIdentity ?? source.identity ?? source.packetIdentity),
+    productionDisposition: readProductionDisposition(payload.productionDisposition ?? source.productionDisposition),
   };
+}
+
+function readProductionGate(input) {
+  const source = input && typeof input === "object" && !Array.isArray(input) ? input : {};
+  const payload = source.contentFlowImport && typeof source.contentFlowImport === "object" && !Array.isArray(source.contentFlowImport)
+    ? source.contentFlowImport
+    : source;
+  const disposition = payload.productionDisposition && typeof payload.productionDisposition === "object" && !Array.isArray(payload.productionDisposition)
+    ? payload.productionDisposition
+    : source.productionDisposition && typeof source.productionDisposition === "object" && !Array.isArray(source.productionDisposition)
+      ? source.productionDisposition
+      : null;
+  if (!disposition) return { eligible: true, status: "legacy", productionLayer: "" };
+  const status = readStringValue(disposition.status);
+  return {
+    eligible: PRODUCTION_READY_STATUSES.has(status),
+    status: status || "invalid",
+    productionLayer: readStringValue(disposition.productionLayer),
+  };
+}
+
+function readPacketIdentity(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const packetId = readStringValue(value.packetId);
+  const packetVersion = Number(value.packetVersion ?? value.version);
+  if (!packetId || !Number.isInteger(packetVersion) || packetVersion < 1) return null;
+  return {
+    packetId,
+    packetVersion,
+    contentHash: readStringValue(value.contentHash),
+  };
+}
+
+function readProductionDisposition(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const status = readStringValue(value.status);
+  if (!status) return null;
+  return {
+    status,
+    productionLayer: readStringValue(value.productionLayer),
+    reason: readStringValue(value.reason),
+    decidedBy: readStringValue(value.decidedBy),
+    decidedAt: readStringValue(value.decidedAt),
+  };
+}
+
+function videoPacketMetadata(payload, packetReview, portfolioProductionState) {
+  const metadata = {};
+  const identity = payload.packetIdentity;
+  const disposition = payload.productionDisposition;
+  if (identity?.packetId) metadata.packetId = identity.packetId;
+  if (identity?.packetVersion) metadata.packetVersion = identity.packetVersion;
+  if (identity?.contentHash) metadata.packetContentHash = identity.contentHash;
+  if (disposition?.status) metadata.qualityStatus = disposition.status;
+  if (portfolioProductionState || disposition?.productionLayer) {
+    metadata.productionState = portfolioProductionState || disposition.productionLayer;
+  }
+  if (packetReview?.status) metadata.editorialStatus = String(packetReview.status);
+  if (Number.isFinite(Number(packetReview?.score))) metadata.editorialScore = Number(packetReview.score);
+  return metadata;
 }
 
 function isDiscardedImport(input) {

@@ -193,15 +193,14 @@ export function Scripts() {
     }
   }, [handleContentChange, findings.length])
 
-  // 当选中的 script 变化时清除检测结果
-  useEffect(() => {
+  const resetDetectionState = useCallback(() => {
     setFindings([])
     setHighlightedFindingId(null)
     setDismissedFindingIds(new Set())
     setDetectionStale(false)
     setDetectionDone(false)
     detectionSnapshotRef.current = ''
-  }, [selectedId])
+  }, [])
 
   // 检测通过提示 5 秒后自动消失
   useEffect(() => {
@@ -259,6 +258,7 @@ export function Scripts() {
     setTimeout(() => {
       const newest = useAppStore.getState().data?.scripts.slice(-1)[0]
       if (newest) {
+        resetDetectionState()
         setSelectedId(newest.id)
         navigate(`/scripts/${newest.id}`, { replace: true })
       }
@@ -269,6 +269,7 @@ export function Scripts() {
     await deleteScriptFile(id)
     deleteScript(id)
     if (selectedId === id) {
+      resetDetectionState()
       setSelectedId(null)
       navigate('/scripts', { replace: true })
     }
@@ -276,6 +277,7 @@ export function Scripts() {
   }
 
   const handleSelect = (script: Script) => {
+    resetDetectionState()
     setSelectedId(script.id)
     navigate(`/scripts/${script.id}`, { replace: true })
   }

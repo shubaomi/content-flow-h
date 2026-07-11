@@ -10,6 +10,7 @@ const execFileAsync = promisify(execFile);
 const tempDir = await mkdtemp(path.join(os.tmpdir(), "contentflow-vault-import-"));
 const inputDir = path.join(tempDir, "contentflow-import");
 const reviewDir = path.join(tempDir, "packet-reviews");
+const stateDir = path.join(tempDir, "state");
 const inputPath = path.join(inputDir, "2026-07-01.json");
 const reviewPath = path.join(reviewDir, "2026-07-01.json");
 const scriptPath = path.resolve("scripts/import-vault-packet.mjs");
@@ -68,13 +69,79 @@ try {
 
   assert.equal(updatedVideos.length, 1);
   assert.equal(updatedVideos[0].status, "filming");
-  assert.equal(updatedVideos[0].description, "修复后的简介");
+  assert.equal(updatedVideos[0].description, "第一版简介");
   assert.equal(updatedVideos[0].statusHistory.filter((item) => item.status === "review").length, 1);
   assert.ok(updatedVideos[0].notes.includes(`Source: ${second.marker}`));
   assert.ok(updatedVideos[0].notes.includes(`Source-Hash: sha256:${second.sourceHash}`));
   assert.ok(updatedVideos[0].notes.includes("人工审稿参考:"));
   assert.ok(updatedVideos[0].notes.includes("[error] 正文漂移，需要重写。"));
-  assert.equal(scriptMarkdown, "修复后的口播稿");
+  assert.equal(scriptMarkdown, "第一版口播稿");
+  assert.equal(second.scriptPreserved, true);
+  assert.equal(second.protectedStatus, "filming");
+
+  await writeImport({
+    topicTitle: "待人工决定的稿件",
+    videoTitle: "待人工决定的稿件",
+    scriptMarkdown: "不应该进入生产队列",
+    shootingFormats: ["talking"],
+    packetIdentity: { packetId: "packet-2026-07-01", packetVersion: 2, contentHash: "manual-hash" },
+    productionDisposition: { status: "manual_decision", productionLayer: "candidate" },
+  });
+  const manualDecision = await runImport();
+  assert.equal(manualDecision.skipped, true);
+  assert.equal(manualDecision.intentionalSkip, true);
+  assert.equal(manualDecision.reason, "packet-not-production-ready");
+
+  await writeImport({
+    topicTitle: "通过质量门的稿件",
+    videoTitle: "通过质量门的稿件",
+    videoDescription: "可以进入备拍库",
+    scriptMarkdown: "通过质量门的口播稿",
+    shootingFormats: ["talking"],
+    packetIdentity: { packetId: "packet-2026-07-02", packetVersion: 1, contentHash: "ready-hash" },
+    productionDisposition: { status: "auto_ready", productionLayer: "ready_reserve" },
+  }, { date: "2026-07-02" });
+  await writePortfolio({
+    date: "2026-07-02",
+    dailyFocus: {
+      primary: {
+        packetId: "packet-2026-07-02",
+        contentFlowImportPath: "contentflow-import/2026-07-02.json",
+      },
+      backup: null,
+    },
+  });
+  const ready = await runImport("2026-07-02");
+  assert.equal(ready.imported, "created");
+  const readyVideo = (await readJson("videos.json")).find((item) => item.packetId === "packet-2026-07-02");
+  assert.equal(readyVideo.productionState, "daily_focus");
+  assert.equal(ready.productionState, "daily_focus");
+  assert.equal(readyVideo.qualityStatus, "auto_ready");
+  assert.equal(readyVideo.packetVersion, 1);
+
+  await writeImport({
+    topicTitle: "今日备用稿件",
+    videoTitle: "今日备用稿件",
+    videoDescription: "进入备拍库",
+    scriptMarkdown: "备用口播稿",
+    shootingFormats: ["talking"],
+    packetIdentity: { packetId: "packet-2026-07-03", packetVersion: 1, contentHash: "backup-hash" },
+    productionDisposition: { status: "auto_ready", productionLayer: "ready_reserve" },
+  }, { date: "2026-07-03" });
+  await writePortfolio({
+    date: "2026-07-03",
+    dailyFocus: {
+      primary: { kind: "video", id: "existing-video" },
+      backup: {
+        packetId: "packet-2026-07-03",
+        contentFlowImportPath: "contentflow-import/2026-07-03.json",
+      },
+    },
+  });
+  const backup = await runImport("2026-07-03");
+  const backupVideo = (await readJson("videos.json")).find((item) => item.packetId === "packet-2026-07-03");
+  assert.equal(backupVideo.productionState, "ready_reserve");
+  assert.equal(backup.productionState, "ready_reserve");
 
   await writeImport({
     lifecycle: { status: "discarded" },
@@ -91,6 +158,9 @@ try {
     ok: true,
     first,
     second,
+    manualDecision,
+    ready,
+    backup,
     discarded,
     statusAfterReimport: updatedVideos[0].status,
   }, null, 2));
@@ -98,11 +168,11 @@ try {
   await rm(tempDir, { recursive: true, force: true });
 }
 
-async function runImport() {
+async function runImport(date = "2026-07-01") {
   const { stdout } = await execFileAsync(process.execPath, [
     scriptPath,
     "--date",
-    "2026-07-01",
+    date,
     "--vault",
     tempDir,
     "--data-dir",
@@ -116,14 +186,20 @@ async function runImport() {
 
 async function writeImport(payload, options = {}) {
   await mkdir(inputDir, { recursive: true });
+  const targetPath = path.join(inputDir, `${options.date || "2026-07-01"}.json`);
   const text = `${JSON.stringify(payload, null, 2)}\n`;
-  await writeFile(inputPath, options.crlf ? text.replace(/\n/g, "\r\n") : text, "utf8");
+  await writeFile(targetPath, options.crlf ? text.replace(/\n/g, "\r\n") : text, "utf8");
   return text;
 }
 
 async function writeReview(payload) {
   await mkdir(reviewDir, { recursive: true });
   await writeFile(reviewPath, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
+}
+
+async function writePortfolio(payload) {
+  await mkdir(stateDir, { recursive: true });
+  await writeFile(path.join(stateDir, "content-portfolio-latest.json"), `${JSON.stringify(payload, null, 2)}\n`, "utf8");
 }
 
 async function readJson(name) {

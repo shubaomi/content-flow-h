@@ -81,7 +81,7 @@ export async function importPlatformMetrics({ platform, inputPath, dataDir, dryR
     upsertPlatformEntry(video, platform, row, now);
     videoPlatformUpdated += 1;
 
-    const metric = toMetric(platform, video.id, row, now);
+    const metric = toMetric(platform, video.id, row, now, path.basename(inputPath));
     const metricIndex = nextMetrics.findIndex((item) => item.videoId === metric.videoId && item.platform === metric.platform);
     if (metricIndex >= 0) {
       nextMetrics[metricIndex] = { ...nextMetrics[metricIndex], ...metric, id: nextMetrics[metricIndex].id, recordedAt: now };
@@ -321,7 +321,7 @@ function toRawRecord(platform, row, now) {
   };
 }
 
-function toMetric(platform, videoId, row, now) {
+function toMetric(platform, videoId, row, now, sourceFile) {
   return {
     id: randomUUID(),
     videoId,
@@ -335,6 +335,13 @@ function toMetric(platform, videoId, row, now) {
     saves: row.saves || 0,
     follows: row.follows || row.followerGain || 0,
     completionRate: ratioToPercent(row.completionRate),
+    evidenceStatus: "observed",
+    provenance: {
+      sourceType: "official-platform-export",
+      sourceFile,
+      importedAt: now,
+      confidence: "first-party-export",
+    },
   };
 }
 

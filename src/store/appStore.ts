@@ -20,7 +20,7 @@ interface AppState {
   addVideo: (v: Omit<Video, 'id' | 'statusHistory' | 'createdAt' | 'updatedAt'>) => void
   updateVideo: (id: string, patch: Partial<Video>) => void
   deleteVideo: (id: string) => void
-  moveVideo: (id: string, status: VideoStatus) => void
+  moveVideo: (id: string, status: VideoStatus, options?: { overrideWipLimit?: boolean }) => boolean
   updateVideoCover: (id: string, orientation: 'portrait' | 'landscape', ext: string | undefined) => void
 
   // Video relations
@@ -236,6 +236,11 @@ export const useAppStore = create<AppState>()(
           thumbnailNote: payload.thumbnailNote,
           description: payload.videoDescription,
           notes: payload.notes,
+          productionState: payload.productionDisposition?.productionLayer ?? (payload.productionDisposition ? 'ready_reserve' : undefined),
+          qualityStatus: payload.productionDisposition?.status,
+          packetId: payload.packetIdentity?.packetId,
+          packetVersion: payload.packetIdentity?.packetVersion,
+          packetContentHash: payload.packetIdentity?.contentHash,
           createdAt: timestamp,
           updatedAt: timestamp,
         })
@@ -405,7 +410,18 @@ export const useAppStore = create<AppState>()(
       scheduleSave(get)
     },
 
-    moveVideo: (id, status) => {
+    moveVideo: (id, status, options) => {
+      const currentData = get().data
+      const currentVideo = currentData?.videos.find(video => video.id === id)
+      const productionStatuses = new Set<VideoStatus>(['filming', 'editing'])
+      const entersProduction = productionStatuses.has(status) && !productionStatuses.has(currentVideo?.status ?? 'topic')
+      const activeProductionCount = currentData?.videos.filter(video => productionStatuses.has(video.status)).length ?? 0
+      if (entersProduction && activeProductionCount >= 2 && !options?.overrideWipLimit) {
+        const confirmed = typeof window !== 'undefined' && window.confirm(
+          `制作中已有 ${activeProductionCount} 条内容，建议先完成或归档一条。仍要把这条加入制作中吗？`,
+        )
+        if (!confirmed) return false
+      }
       set(s => {
         if (!s.data) return
         const v = s.data.videos.find(v => v.id === id)
@@ -443,6 +459,7 @@ export const useAppStore = create<AppState>()(
         }
       })
       scheduleSave(get)
+      return true
     },
 
     // ---- Topics ----
