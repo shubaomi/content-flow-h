@@ -37,6 +37,8 @@ export function parseContentFlowImport(input: unknown): ContentFlowImportPayload
     commercialIntent,
     packetIdentity: readPacketIdentity(payload.packetIdentity ?? source.identity ?? source.packetIdentity),
     productionDisposition,
+    complianceStatus: readStringValue(payload.complianceStatus ?? source.complianceStatus) as ContentFlowImportPayload['complianceStatus'],
+    complianceReview: readComplianceReview(payload.complianceReview ?? source.complianceReview),
   }
 }
 
@@ -119,7 +121,14 @@ function toVideoEvidence(video: Video) {
     packetContentHash: video.packetContentHash,
     editorialStatus: video.editorialStatus,
     editorialScore: video.editorialScore,
+    complianceStatus: video.complianceStatus,
   }
+}
+
+function readComplianceReview(value: unknown): ContentFlowImportPayload['complianceReview'] {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const report = value as NonNullable<ContentFlowImportPayload['complianceReview']>
+  return report.status ? report : undefined
 }
 
 function readPacketIdentity(value: unknown): ContentFlowImportPayload['packetIdentity'] {

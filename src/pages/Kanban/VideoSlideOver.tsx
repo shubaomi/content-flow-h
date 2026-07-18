@@ -3,7 +3,7 @@ import { PublishChecklistDialog } from './PublishChecklistDialog'
 import { TransitionChecklistDialog } from './TransitionChecklistDialog'
 import { useNavigate } from 'react-router-dom'
 import type { Video } from '@/types'
-import { VIDEO_STATUS_LABELS, VIDEO_STATUS_ORDER, PLATFORM_STATUS_LABELS, PLATFORM_STATUS_COLORS, SHOOTING_FORMAT_LABELS } from '@/types'
+import { VIDEO_STATUS_LABELS, VIDEO_STATUS_ORDER, PLATFORM_STATUS_LABELS, PLATFORM_STATUS_COLORS, SHOOTING_FORMAT_LABELS, canEnterFilming, complianceGateMessage } from '@/types'
 import { useAppStore } from '@/store/appStore'
 import { StatusBadge } from '@/components/StatusBadge'
 import { PlatformIcon } from '@/components/PlatformIcon'
@@ -258,6 +258,10 @@ export function VideoSlideOver({ video, onClose }: Props) {
                   return
                 }
                 if (video.status === 'review' && nextStatus === 'filming') {
+                  if (!canEnterFilming(video)) {
+                    window.alert(complianceGateMessage(video))
+                    return
+                  }
                   setShowReviewConfirm(true)
                   return
                 }

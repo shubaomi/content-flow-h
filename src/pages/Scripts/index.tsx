@@ -9,7 +9,7 @@ import { EmptyState } from '@/components/ui/EmptyState'
 import { Modal } from '@/components/ui/Modal'
 import { ScriptEditor } from './ScriptEditor'
 import { ScriptRiskPanel } from '@/components/ScriptRiskPanel'
-import type { Script, RiskFinding, RawRiskFinding } from '@/types'
+import type { ComplianceStatus, Script, RiskFinding, RawRiskFinding } from '@/types'
 import { fromNow, formatDate } from '@/utils/date'
 import { formatDuration } from '@/utils/date'
 import { readScriptContent, writeScriptContent, deleteScriptFile } from '@/services/fileSystem'
@@ -27,6 +27,7 @@ export function Scripts() {
   const topics = useAppStore(s => s.data?.topics ?? [])
   const addScript = useAppStore(s => s.addScript)
   const updateScript = useAppStore(s => s.updateScript)
+  const updateVideo = useAppStore(s => s.updateVideo)
   const deleteScript = useAppStore(s => s.deleteScript)
 
   const [searchQuery, setSearchQuery] = useState('')
@@ -49,6 +50,7 @@ export function Scripts() {
   const [detecting, setDetecting] = useState(false)
   const [detectError, setDetectError] = useState<string | null>(null)
   const [detectionDone, setDetectionDone] = useState(false)
+  const [detectionStatus, setDetectionStatus] = useState<ComplianceStatus | null>(null)
   // 记录检测时使用的内容快照（用于判断内容是否变更）
   const detectionSnapshotRef = useRef('')
 
@@ -81,6 +83,7 @@ export function Scripts() {
       if (!selectedId) {
         setEditorContent('')
         setSaveState('idle')
+        setDetectionStatus(null)
         return
       }
       setLoadingContent(true)
@@ -88,6 +91,26 @@ export function Scripts() {
       const content = await readScriptContent(selectedId)
       if (cancelled) return
       setEditorContent(content)
+      const currentState = useAppStore.getState().data
+      const currentScript = currentState?.scripts.find(script => script.id === selectedId)
+      const currentVideo = currentScript?.videoId
+        ? currentState?.videos.find(video => video.id === currentScript.videoId)
+        : undefined
+      const report = currentVideo?.complianceReport
+      const importedFindings: RiskFinding[] = (report?.findings ?? []).map(finding => {
+        const start = finding.evidence ? content.indexOf(finding.evidence) : -1
+        return {
+          ...finding,
+          id: genId('risk'),
+          start: start >= 0 ? start : 0,
+          end: start >= 0 ? start + finding.evidence.length : 0,
+        }
+      })
+      setFindings(importedFindings)
+      setDetectionStale(currentVideo?.complianceStatus === 'stale')
+      setDetectionDone(Boolean(report) && currentVideo?.complianceStatus !== 'stale')
+      setDetectionStatus(currentVideo?.complianceStatus ?? report?.status ?? null)
+      detectionSnapshotRef.current = currentVideo?.complianceStatus === 'stale' ? '' : content
       setLoadingContent(false)
     }
 
@@ -101,6 +124,18 @@ export function Scripts() {
       await writeScriptContent(id, content)
       const wordCount = content.replace(/\s+/g, '').length
       updateScript(id, { wordCount, estimatedDuration: Math.round(wordCount / 3.5) })
+      const currentState = useAppStore.getState().data
+      const currentScript = currentState?.scripts.find(script => script.id === id)
+      if (currentScript?.videoId && content !== detectionSnapshotRef.current) {
+        const currentVideo = currentState?.videos.find(video => video.id === currentScript.videoId)
+        if (currentVideo?.complianceReport && currentVideo.complianceStatus !== 'stale') {
+          updateVideo(currentScript.videoId, {
+            complianceStatus: 'stale',
+            complianceReport: { ...currentVideo.complianceReport, status: 'stale' },
+          })
+          setDetectionStatus('stale')
+        }
+      }
       setSaveState('saved')
       if (savedTimerRef.current) clearTimeout(savedTimerRef.current)
       savedTimerRef.current = setTimeout(() => setSaveState('idle'), 2000)
@@ -108,7 +143,7 @@ export function Scripts() {
       setSaveState('error')
       console.error('[save] failed:', e)
     }
-  }, [updateScript])
+  }, [updateScript, updateVideo])
 
   const handleContentChange = useCallback((content: string) => {
     setEditorContent(content)
@@ -138,7 +173,8 @@ export function Scripts() {
     setDetectError(null)
     setDetectionDone(false)
     try {
-      const rawResults = await detectRisk(editorContent) as RawRiskFinding[]
+      const report = await detectRisk(editorContent)
+      const rawResults = report.findings as RawRiskFinding[]
       if (!Array.isArray(rawResults)) return
       const results: RiskFinding[] = rawResults.map(f => {
         const start = f.evidence ? editorContent.indexOf(f.evidence) : -1
@@ -153,7 +189,14 @@ export function Scripts() {
       setDismissedFindingIds(new Set())
       setDetectionStale(false)
       setDetectionDone(true)
+      setDetectionStatus(report.status)
       detectionSnapshotRef.current = editorContent
+      if (selectedScript?.videoId) {
+        updateVideo(selectedScript.videoId, {
+          complianceStatus: report.status,
+          complianceReport: report,
+        })
+      }
       if (results.length > 0) {
         setHighlightedFindingId(results[0].id)
       }
@@ -162,7 +205,7 @@ export function Scripts() {
     } finally {
       setDetecting(false)
     }
-  }, [editorContent])
+  }, [editorContent, selectedScript?.videoId, updateVideo])
 
   const handleFindingClick = useCallback((finding: RiskFinding) => {
     setHighlightedFindingId(finding.id)
@@ -199,15 +242,16 @@ export function Scripts() {
     setDismissedFindingIds(new Set())
     setDetectionStale(false)
     setDetectionDone(false)
+    setDetectionStatus(null)
     detectionSnapshotRef.current = ''
   }, [])
 
   // 检测通过提示 5 秒后自动消失
   useEffect(() => {
-    if (!detectionDone || findings.length > 0) return
+    if (!detectionDone || findings.length > 0 || detectionStatus !== 'passed') return
     const t = setTimeout(() => setDetectionDone(false), 5000)
     return () => clearTimeout(t)
-  }, [detectionDone, findings.length])
+  }, [detectionDone, detectionStatus, findings.length])
 
   // 计算当前高亮范围
   const activeFinding = highlightedFindingId
@@ -495,7 +539,7 @@ export function Scripts() {
                   </button>
 
                   {/* 检测通过提示 */}
-                  {detectionDone && findings.length === 0 && (
+                  {detectionDone && findings.length === 0 && detectionStatus === 'passed' && (
                     <span style={{
                       fontSize: 12, color: 'var(--success)',
                       display: 'flex', alignItems: 'center', gap: 3,
@@ -505,7 +549,21 @@ export function Scripts() {
                         <circle cx="6.5" cy="6.5" r="5.5" stroke="currentColor" strokeWidth="1.2"/>
                         <path d="M4 6.5l2 2 3-4" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"/>
                       </svg>
-                      未发现风险
+                      通过初检
+                    </span>
+                  )}
+
+                  {detectionDone && findings.length === 0 && detectionStatus === 'manual-review' && (
+                    <span style={{
+                      fontSize: 12, color: 'var(--warning)',
+                      display: 'flex', alignItems: 'center', gap: 3,
+                      animation: 'fadeIn .2s ease-out',
+                    }}>
+                      <svg width="13" height="13" viewBox="0 0 13 13" fill="none">
+                        <circle cx="6.5" cy="6.5" r="5.5" stroke="currentColor" strokeWidth="1.2"/>
+                        <path d="M6.5 3.5v3.5M6.5 9v.5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round"/>
+                      </svg>
+                      需要人工确认
                     </span>
                   )}
 

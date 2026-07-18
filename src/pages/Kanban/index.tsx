@@ -13,7 +13,7 @@ import { TransitionChecklistDialog } from './TransitionChecklistDialog'
 import { Modal } from '@/components/ui/Modal'
 import { Input, Textarea } from '@/components/ui/Input'
 import type { Video, VideoStatus, Tag } from '@/types'
-import { VIDEO_STATUS_LABELS, VIDEO_STATUS_ORDER } from '@/types'
+import { VIDEO_STATUS_LABELS, VIDEO_STATUS_ORDER, canEnterFilming, complianceGateMessage } from '@/types'
 
 const COLUMNS: VideoStatus[] = ['topic', 'scripting', 'review', 'filming', 'editing', 'published']
 
@@ -222,6 +222,10 @@ export function Kanban() {
       return
     }
     if (video.status === 'review' && targetStatus === 'filming') {
+      if (!canEnterFilming(video)) {
+        window.alert(complianceGateMessage(video))
+        return
+      }
       setPendingMove({ videoId, targetStatus, videoTitle: video.title })
       return
     }

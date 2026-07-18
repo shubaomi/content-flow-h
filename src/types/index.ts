@@ -105,6 +105,8 @@ export interface Video {
   packetContentHash?: string
   editorialStatus?: string
   editorialScore?: number
+  complianceStatus?: ComplianceStatus
+  complianceReport?: ContentComplianceReport
   coverPortrait?: string  // 竖屏封面文件扩展名（有值表示封面存在）
   coverLandscape?: string // 横屏封面文件扩展名（有值表示封面存在）
 }
@@ -172,6 +174,8 @@ export interface ContentFlowImportPayload {
     cta?: string
     relatedOffer?: string
   }
+  complianceStatus?: ComplianceStatus
+  complianceReview?: ContentComplianceReport
 }
 
 export interface ContentFlowStateSnapshot {
@@ -224,6 +228,7 @@ export interface ContentFlowStateSnapshot {
     packetContentHash?: string
     editorialStatus?: string
     editorialScore?: number
+    complianceStatus?: ComplianceStatus
   }>
   stuckItems: Array<{
     id: string
@@ -417,14 +422,56 @@ export const PLATFORM_STATUS_COLORS: Record<PlatformPublishStatus, string> = {
 // ══════════════════════════════════════════════
 
 export type RiskLevel = 'critical' | 'high' | 'medium' | 'low'
+export type ComplianceStatus = 'passed' | 'manual-review' | 'blocked' | 'skipped' | 'stale'
 
 /** AI 返回的原始风险发现（不含位置信息） */
 export interface RawRiskFinding {
+  ruleId?: string
   rule: string
   level: RiskLevel
+  platforms?: string[]
   evidence: string
   message: string
   suggestion: string
+  source?: string
+}
+
+export interface ContentComplianceReport {
+  schemaVersion: '1.0'
+  source: string
+  date?: string
+  reviewedAt: string
+  status: ComplianceStatus
+  scriptHash: string
+  policy: {
+    version: string
+    effectiveDate?: string
+    loadedFiles?: string[]
+    sources?: Array<{ name?: string; url?: string; publisher?: string }>
+  }
+  reviewMode: string
+  aiReviewStatus?: string
+  aiReviewNote?: string
+  findings: RawRiskFinding[]
+  platforms: Record<string, {
+    status: 'passed' | 'manual-review' | 'blocked'
+    highestLevel?: RiskLevel | ''
+    findingCount: number
+    blockingFindingCount: number
+  }>
+  labelRecommendations: Array<{ label: string; reason: string; decision?: string; source?: string }>
+  finalAssetChecklist: string[]
+  disclaimer: string
+}
+
+export function canEnterFilming(video: Video): boolean {
+  return video.complianceStatus === 'passed' || video.complianceStatus === 'manual-review'
+}
+
+export function complianceGateMessage(video: Video): string {
+  if (video.complianceStatus === 'blocked') return '平台合规检测存在严重或高风险，请先修改逐字稿并重新检测。'
+  if (video.complianceStatus === 'stale') return '逐字稿已修改，原合规结果已过期，请在逐字稿页面重新检测。'
+  return '这条稿件还没有有效的平台合规报告，请先在逐字稿页面完成检测。'
 }
 
 /** 前端使用的风险发现（含位置信息和 ID） */

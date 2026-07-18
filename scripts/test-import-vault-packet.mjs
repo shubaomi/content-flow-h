@@ -100,6 +100,14 @@ try {
     shootingFormats: ["talking"],
     packetIdentity: { packetId: "packet-2026-07-02", packetVersion: 1, contentHash: "ready-hash" },
     productionDisposition: { status: "auto_ready", productionLayer: "ready_reserve" },
+    complianceStatus: "passed",
+    complianceReview: {
+      schemaVersion: "1.0",
+      status: "passed",
+      policy: { version: "cn-short-video-test-v1" },
+      findings: [],
+      platforms: { douyin: { status: "passed" } },
+    },
   }, { date: "2026-07-02" });
   await writePortfolio({
     date: "2026-07-02",
@@ -118,6 +126,8 @@ try {
   assert.equal(ready.productionState, "daily_focus");
   assert.equal(readyVideo.qualityStatus, "auto_ready");
   assert.equal(readyVideo.packetVersion, 1);
+  assert.equal(readyVideo.complianceStatus, "passed");
+  assert.equal(readyVideo.complianceReport.policy.version, "cn-short-video-test-v1");
 
   await writeImport({
     topicTitle: "今日备用稿件",

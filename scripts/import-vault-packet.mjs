@@ -243,6 +243,8 @@ function parseContentFlowImport(input) {
     commercialIntent,
     packetIdentity: readPacketIdentity(payload.packetIdentity ?? source.identity ?? source.packetIdentity),
     productionDisposition: readProductionDisposition(payload.productionDisposition ?? source.productionDisposition),
+    complianceStatus: readStringValue(payload.complianceStatus ?? source.complianceStatus),
+    complianceReview: readComplianceReview(payload.complianceReview ?? source.complianceReview),
   };
 }
 
@@ -290,6 +292,13 @@ function readProductionDisposition(value) {
   };
 }
 
+function readComplianceReview(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const status = readStringValue(value.status);
+  if (!status) return null;
+  return JSON.parse(JSON.stringify(value));
+}
+
 function videoPacketMetadata(payload, packetReview, portfolioProductionState) {
   const metadata = {};
   const identity = payload.packetIdentity;
@@ -303,6 +312,10 @@ function videoPacketMetadata(payload, packetReview, portfolioProductionState) {
   }
   if (packetReview?.status) metadata.editorialStatus = String(packetReview.status);
   if (Number.isFinite(Number(packetReview?.score))) metadata.editorialScore = Number(packetReview.score);
+  if (payload.complianceStatus || payload.complianceReview?.status) {
+    metadata.complianceStatus = payload.complianceStatus || payload.complianceReview.status;
+  }
+  if (payload.complianceReview) metadata.complianceReport = payload.complianceReview;
   return metadata;
 }
 

@@ -10,7 +10,13 @@ interface PublishChecklistDialogProps {
 }
 
 export function PublishChecklistDialog({ open, videoTitle, onConfirm, onCancel }: PublishChecklistDialogProps) {
-  const checklistItems = useAppStore(s => s.data?.checklistItems ?? [])
+  const customChecklistItems = useAppStore(s => s.data?.checklistItems ?? [])
+  const checklistItems = [
+    ...customChecklistItems,
+    { id: 'required-final-assets-rights', text: '封面、配图、视频片段和音乐的使用权已确认', createdAt: '' },
+    { id: 'required-final-labels', text: 'AI生成、营销、转载、虚构演绎或个人观点标签已按最终成片确认', createdAt: '' },
+    { id: 'required-final-copy', text: '标题、字幕、口播、评论区引导、商品或外链与合规检测版本一致', createdAt: '' },
+  ].filter((item, index, items) => items.findIndex(candidate => candidate.id === item.id) === index)
   const [checked, setChecked] = useState<Record<string, boolean>>({})
 
   const allChecked = checklistItems.length > 0 && checklistItems.every(item => checked[item.id])

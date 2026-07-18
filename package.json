@@ -18,7 +18,8 @@
     "platform:import": "node scripts/import-platform-metrics.mjs",
     "test:platform-import": "node scripts/test-import-platform-metrics.mjs",
     "test:vault-import": "node scripts/test-import-vault-packet.mjs",
-    "test:production-state": "node scripts/test-production-state.mjs"
+    "test:production-state": "node scripts/test-production-state.mjs",
+    "test:content-compliance": "tsx scripts/test-content-compliance.ts"
   },
   "dependencies": {
     "@codemirror/basic-setup": "^0.20.0",

@@ -241,6 +241,8 @@ export const useAppStore = create<AppState>()(
           packetId: payload.packetIdentity?.packetId,
           packetVersion: payload.packetIdentity?.packetVersion,
           packetContentHash: payload.packetIdentity?.contentHash,
+          complianceStatus: payload.complianceStatus ?? payload.complianceReview?.status,
+          complianceReport: payload.complianceReview,
           createdAt: timestamp,
           updatedAt: timestamp,
         })
