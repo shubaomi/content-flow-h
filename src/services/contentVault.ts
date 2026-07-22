@@ -21,6 +21,7 @@ export function parseContentFlowImport(input: unknown): ContentFlowImportPayload
     throw new Error(`稿件当前状态为 ${productionDisposition.status}，尚未通过质量门或人工采用，不能进入 ContentFlow`)
   }
   const commercialIntent = readCommercialIntent(payload.commercialIntent ?? source.commercialIntent)
+  const viewpointSource = readViewpointSource(payload.viewpointSource ?? source.viewpointSource)
   const topicTitle = readRequiredString(payload, 'topicTitle')
   const videoTitle = readRequiredString(payload, 'videoTitle')
   const scriptMarkdown = readRequiredString(payload, 'scriptMarkdown')
@@ -32,13 +33,50 @@ export function parseContentFlowImport(input: unknown): ContentFlowImportPayload
     videoDescription: readOptionalString(payload, 'videoDescription'),
     scriptMarkdown,
     thumbnailNote: readOptionalString(payload, 'thumbnailNote'),
-    notes: appendCommercialIntentNote(readOptionalString(payload, 'notes'), commercialIntent),
+    notes: appendViewpointSourceNote(
+      appendCommercialIntentNote(readOptionalString(payload, 'notes'), commercialIntent),
+      viewpointSource,
+    ),
     shootingFormats,
     commercialIntent,
     packetIdentity: readPacketIdentity(payload.packetIdentity ?? source.identity ?? source.packetIdentity),
     productionDisposition,
     complianceStatus: readStringValue(payload.complianceStatus ?? source.complianceStatus) as ContentFlowImportPayload['complianceStatus'],
     complianceReview: readComplianceReview(payload.complianceReview ?? source.complianceReview),
+  }
+}
+
+interface ViewpointSourceNote {
+  creatorName?: string
+  platform?: string
+  url?: string
+  originalThesis?: string
+  hongrunPosition?: string
+  evidenceIds: string[]
+}
+
+function readViewpointSource(value: unknown): ViewpointSourceNote | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const record = value as Record<string, unknown>
+  const source = record.source && typeof record.source === 'object' && !Array.isArray(record.source)
+    ? record.source as Record<string, unknown>
+    : {}
+  const position = record.hongrunPosition && typeof record.hongrunPosition === 'object' && !Array.isArray(record.hongrunPosition)
+    ? record.hongrunPosition as Record<string, unknown>
+    : {}
+  const creatorName = readStringValue(source.creatorName)
+  const url = readStringValue(source.url)
+  if (!creatorName && !url) return undefined
+  return {
+    creatorName,
+    platform: readStringValue(source.platform),
+    url,
+    originalThesis: readStringValue(record.originalThesis),
+    hongrunPosition: readStringValue(position.statement),
+    evidenceIds: (Array.isArray(record.evidenceClaims) ? record.evidenceClaims : [])
+      .map(item => item && typeof item === 'object' && !Array.isArray(item) ? readStringValue((item as Record<string, unknown>).id) : undefined)
+      .filter((item): item is string => Boolean(item))
+      .slice(0, 4),
   }
 }
 
@@ -237,6 +275,22 @@ function appendCommercialIntentNote(notes: string | undefined, intent: ContentFl
     intent.businessHypothesis ? `- 假设: ${intent.businessHypothesis}` : '',
     intent.cta ? `- CTA: ${intent.cta}` : '',
     intent.relatedOffer ? `- 关联产品/服务: ${intent.relatedOffer}` : '',
+  ].filter(Boolean).join('\n')
+  return [text, block].filter(Boolean).join('\n\n')
+}
+
+function appendViewpointSourceNote(notes: string | undefined, viewpoint: ViewpointSourceNote | undefined): string | undefined {
+  const text = String(notes || '').trim()
+  if (!viewpoint || text.includes('创作者观点来源:')) return text || undefined
+  const block = [
+    '创作者观点来源:',
+    viewpoint.creatorName ? `- 创作者: ${viewpoint.creatorName}` : '',
+    viewpoint.platform ? `- 平台: ${viewpoint.platform}` : '',
+    viewpoint.url ? `- 原链接: ${viewpoint.url}` : '',
+    viewpoint.originalThesis ? `- 原观点: ${viewpoint.originalThesis}` : '',
+    viewpoint.hongrunPosition ? `- 洪润回应: ${viewpoint.hongrunPosition}` : '',
+    viewpoint.evidenceIds.length > 0 ? `- 证据 ID: ${viewpoint.evidenceIds.join(', ')}` : '',
+    '- 使用边界: 必须署名；不得复制原文结构、模仿原作者语气或冒用原作者经历。',
   ].filter(Boolean).join('\n')
   return [text, block].filter(Boolean).join('\n\n')
 }

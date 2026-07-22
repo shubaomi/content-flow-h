@@ -24,6 +24,12 @@ try {
     thumbnailNote: "第一版封面",
     notes: "第一版备注",
     shootingFormats: ["talking"],
+    viewpointSource: {
+      source: { creatorName: "Builder A", platform: "RSS", url: "https://example.com/source" },
+      originalThesis: "先验证需求，再决定是否产品化。",
+      hongrunPosition: { statement: "我会补充中国独立开发者的获客现实。" },
+      evidenceClaims: [{ id: "creator-evidence-001" }],
+    },
   }, { crlf: true });
   await writeReview({
     status: "needs-manual-review",
@@ -75,6 +81,9 @@ try {
   assert.ok(updatedVideos[0].notes.includes(`Source-Hash: sha256:${second.sourceHash}`));
   assert.ok(updatedVideos[0].notes.includes("人工审稿参考:"));
   assert.ok(updatedVideos[0].notes.includes("[error] 正文漂移，需要重写。"));
+  assert.ok(updatedVideos[0].notes.includes("创作者观点来源:"));
+  assert.ok(updatedVideos[0].notes.includes("Builder A"));
+  assert.ok(updatedVideos[0].notes.includes("creator-evidence-001"));
   assert.equal(scriptMarkdown, "第一版口播稿");
   assert.equal(second.scriptPreserved, true);
   assert.equal(second.protectedStatus, "filming");

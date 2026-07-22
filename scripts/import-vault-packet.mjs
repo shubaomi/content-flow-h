@@ -232,19 +232,45 @@ function parseContentFlowImport(input) {
   const source = readRecord(input);
   const payload = readRecord(source.contentFlowImport ?? source);
   const commercialIntent = readCommercialIntent(payload.commercialIntent ?? source.commercialIntent);
+  const viewpointSource = readViewpointSource(payload.viewpointSource ?? source.viewpointSource);
   return {
     topicTitle: readRequiredString(payload, "topicTitle"),
     videoTitle: readRequiredString(payload, "videoTitle"),
     videoDescription: readOptionalString(payload, "videoDescription"),
     scriptMarkdown: readRequiredString(payload, "scriptMarkdown"),
     thumbnailNote: readOptionalString(payload, "thumbnailNote"),
-    notes: appendCommercialIntentNote(readOptionalString(payload, "notes"), commercialIntent),
+    notes: appendViewpointSourceNote(
+      appendCommercialIntentNote(readOptionalString(payload, "notes"), commercialIntent),
+      viewpointSource,
+    ),
     shootingFormats: readShootingFormats(payload.shootingFormats),
     commercialIntent,
     packetIdentity: readPacketIdentity(payload.packetIdentity ?? source.identity ?? source.packetIdentity),
     productionDisposition: readProductionDisposition(payload.productionDisposition ?? source.productionDisposition),
     complianceStatus: readStringValue(payload.complianceStatus ?? source.complianceStatus),
     complianceReview: readComplianceReview(payload.complianceReview ?? source.complianceReview),
+  };
+}
+
+function readViewpointSource(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const source = value.source && typeof value.source === "object" && !Array.isArray(value.source) ? value.source : {};
+  const position = value.hongrunPosition && typeof value.hongrunPosition === "object" && !Array.isArray(value.hongrunPosition)
+    ? value.hongrunPosition
+    : {};
+  const creatorName = readStringValue(source.creatorName);
+  const url = readStringValue(source.url);
+  if (!creatorName && !url) return null;
+  return {
+    creatorName,
+    platform: readStringValue(source.platform),
+    url,
+    originalThesis: readStringValue(value.originalThesis),
+    hongrunPosition: readStringValue(position.statement),
+    evidenceIds: (Array.isArray(value.evidenceClaims) ? value.evidenceClaims : [])
+      .map((item) => readStringValue(item?.id))
+      .filter(Boolean)
+      .slice(0, 4),
   };
 }
 
@@ -378,6 +404,22 @@ function appendCommercialIntentNote(notes, intent) {
     intent.businessHypothesis ? `- 假设: ${intent.businessHypothesis}` : "",
     intent.cta ? `- CTA: ${intent.cta}` : "",
     intent.relatedOffer ? `- 关联产品/服务: ${intent.relatedOffer}` : "",
+  ].filter(Boolean).join("\n");
+  return [text, block].filter(Boolean).join("\n\n");
+}
+
+function appendViewpointSourceNote(notes, viewpoint) {
+  const text = String(notes || "").trim();
+  if (!viewpoint || text.includes("创作者观点来源:")) return text || undefined;
+  const block = [
+    "创作者观点来源:",
+    viewpoint.creatorName ? `- 创作者: ${viewpoint.creatorName}` : "",
+    viewpoint.platform ? `- 平台: ${viewpoint.platform}` : "",
+    viewpoint.url ? `- 原链接: ${viewpoint.url}` : "",
+    viewpoint.originalThesis ? `- 原观点: ${viewpoint.originalThesis}` : "",
+    viewpoint.hongrunPosition ? `- 洪润回应: ${viewpoint.hongrunPosition}` : "",
+    viewpoint.evidenceIds.length > 0 ? `- 证据 ID: ${viewpoint.evidenceIds.join(", ")}` : "",
+    "- 使用边界: 必须署名；不得复制原文结构、模仿原作者语气或冒用原作者经历。",
   ].filter(Boolean).join("\n");
   return [text, block].filter(Boolean).join("\n\n");
 }
