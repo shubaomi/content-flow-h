@@ -15,10 +15,12 @@
     "docker:down": "docker compose down",
     "docker:clean": "docker compose down -v",
     "vault:import-packet": "node scripts/import-vault-packet.mjs",
+    "vault:migrate-inventory": "node scripts/migrate-production-inventory.mjs",
     "platform:import": "node scripts/import-platform-metrics.mjs",
     "test:platform-import": "node scripts/test-import-platform-metrics.mjs",
     "test:vault-import": "node scripts/test-import-vault-packet.mjs",
     "test:production-state": "node scripts/test-production-state.mjs",
+    "test:inventory-migration": "node scripts/test-migrate-production-inventory.mjs",
     "test:content-compliance": "tsx scripts/test-content-compliance.ts"
   },
   "dependencies": {

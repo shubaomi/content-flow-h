@@ -44,6 +44,7 @@ try {
 
   const first = await runImport();
   assert.equal(first.imported, "created");
+  assert.equal(first.productionState, "candidate");
   assert.match(first.sourceHash, /^[a-f0-9]{64}$/u);
   assert.equal(first.sourceHash, sha256(normalizeHashInput(firstImportText)));
 
@@ -76,7 +77,7 @@ try {
   assert.equal(updatedVideos.length, 1);
   assert.equal(updatedVideos[0].status, "filming");
   assert.equal(updatedVideos[0].description, "第一版简介");
-  assert.equal(updatedVideos[0].statusHistory.filter((item) => item.status === "review").length, 1);
+  assert.equal(updatedVideos[0].statusHistory.filter((item) => item.status === "topic").length, 1);
   assert.ok(updatedVideos[0].notes.includes(`Source: ${second.marker}`));
   assert.ok(updatedVideos[0].notes.includes(`Source-Hash: sha256:${second.sourceHash}`));
   assert.ok(updatedVideos[0].notes.includes("人工审稿参考:"));
@@ -91,15 +92,16 @@ try {
   await writeImport({
     topicTitle: "待人工决定的稿件",
     videoTitle: "待人工决定的稿件",
-    scriptMarkdown: "不应该进入生产队列",
+    scriptMarkdown: "应该进入候选库存",
     shootingFormats: ["talking"],
-    packetIdentity: { packetId: "packet-2026-07-01", packetVersion: 2, contentHash: "manual-hash" },
+    packetIdentity: { packetId: "packet-2026-07-04", packetVersion: 1, contentHash: "manual-hash" },
     productionDisposition: { status: "manual_decision", productionLayer: "candidate" },
-  });
-  const manualDecision = await runImport();
-  assert.equal(manualDecision.skipped, true);
-  assert.equal(manualDecision.intentionalSkip, true);
-  assert.equal(manualDecision.reason, "packet-not-production-ready");
+  }, { date: "2026-07-04" });
+  const manualDecision = await runImport("2026-07-04");
+  assert.equal(manualDecision.imported, "created");
+  assert.equal(manualDecision.productionState, "candidate");
+  const manualVideo = (await readJson("videos.json")).find((item) => item.packetId === "packet-2026-07-04");
+  assert.equal(manualVideo.status, "topic");
 
   await writeImport({
     topicTitle: "通过质量门的稿件",
@@ -131,21 +133,21 @@ try {
   const ready = await runImport("2026-07-02");
   assert.equal(ready.imported, "created");
   const readyVideo = (await readJson("videos.json")).find((item) => item.packetId === "packet-2026-07-02");
-  assert.equal(readyVideo.productionState, "daily_focus");
-  assert.equal(ready.productionState, "daily_focus");
+  assert.equal(readyVideo.productionState, "candidate");
+  assert.equal(ready.productionState, "candidate");
   assert.equal(readyVideo.qualityStatus, "auto_ready");
   assert.equal(readyVideo.packetVersion, 1);
   assert.equal(readyVideo.complianceStatus, "passed");
   assert.equal(readyVideo.complianceReport.policy.version, "cn-short-video-test-v1");
 
   await writeImport({
-    topicTitle: "今日备用稿件",
-    videoTitle: "今日备用稿件",
-    videoDescription: "进入备拍库",
-    scriptMarkdown: "备用口播稿",
+    topicTitle: "明确采用的今日稿件",
+    videoTitle: "明确采用的今日稿件",
+    videoDescription: "进入今日焦点",
+    scriptMarkdown: "明确采用后的口播稿",
     shootingFormats: ["talking"],
     packetIdentity: { packetId: "packet-2026-07-03", packetVersion: 1, contentHash: "backup-hash" },
-    productionDisposition: { status: "auto_ready", productionLayer: "ready_reserve" },
+    productionDisposition: { status: "user_promoted", productionLayer: "daily_focus" },
   }, { date: "2026-07-03" });
   await writePortfolio({
     date: "2026-07-03",
@@ -157,10 +159,16 @@ try {
       },
     },
   });
-  const backup = await runImport("2026-07-03");
-  const backupVideo = (await readJson("videos.json")).find((item) => item.packetId === "packet-2026-07-03");
-  assert.equal(backupVideo.productionState, "ready_reserve");
-  assert.equal(backup.productionState, "ready_reserve");
+  const promoted = await runImport("2026-07-03");
+  const promotedVideo = (await readJson("videos.json")).find((item) => item.packetId === "packet-2026-07-03");
+  assert.equal(promotedVideo.productionState, "daily_focus");
+  assert.equal(promotedVideo.status, "review");
+  assert.equal(promoted.productionState, "daily_focus");
+  assert.equal((await readJson("videos.json")).filter((item) => item.productionState === "daily_focus").length, 1);
+
+  const repeated = await runImport("2026-07-03");
+  assert.equal(repeated.imported, "unchanged");
+  assert.equal(repeated.idempotent, true);
 
   await writeImport({
     lifecycle: { status: "discarded" },
@@ -179,7 +187,8 @@ try {
     second,
     manualDecision,
     ready,
-    backup,
+    promoted,
+    repeated,
     discarded,
     statusAfterReimport: updatedVideos[0].status,
   }, null, 2));

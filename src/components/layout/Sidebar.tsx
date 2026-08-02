@@ -2,7 +2,7 @@ import { NavLink } from 'react-router-dom'
 import { branding } from '@/config/branding'
 import { useAppStore } from '@/store/appStore'
 
-const NAV = [
+const BASE_NAV = [
   {
     path: '/dashboard',
     label: '概览',
@@ -15,7 +15,7 @@ const NAV = [
   },
   {
     path: '/topics',
-    label: '选题库',
+    label: '候选库存',
     icon: <svg width="16" height="16" fill="none" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M8 1.5l1.8 3.6 4 .58-2.9 2.83.69 3.99L8 10.4l-3.59 1.9.69-4L2.2 5.68l4-.58z"/></svg>,
   },
   {
@@ -40,6 +40,11 @@ export function Sidebar() {
   const saveError = useAppStore(s => s.error?.startsWith('保存失败') ? s.error : null)
   const theme = useAppStore(s => s.data?.settings.theme ?? 'dark')
   const updateSettings = useAppStore(s => s.updateSettings)
+  const videos = useAppStore(s => s.data?.videos ?? [])
+  const metrics = useAppStore(s => s.data?.metrics ?? [])
+  const publishedCount = videos.filter(video => video.status === 'published').length
+  const hasPlatformMetrics = metrics.length > 0
+  const nav = BASE_NAV.filter(item => item.path !== '/analytics' || (publishedCount >= 3 && hasPlatformMetrics))
 
   return (
     <aside
@@ -91,7 +96,7 @@ export function Sidebar() {
 
       {/* Nav */}
       <nav style={{ flex: 1, padding: '8px 8px', overflowY: 'auto' }}>
-        {NAV.map(item => (
+        {nav.map(item => (
           <NavLink
             key={item.path}
             to={item.path}

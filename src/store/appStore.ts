@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { immer } from 'zustand/middleware/immer'
-import type { AppData, Video, Topic, Script, Tag, VideoMetrics, AppSettings, VideoStatus, Platform, PlatformPublish, TransitionKey, DouyinRawRecord, ShipinhaoRawRecord, XiaohongshuRawRecord, VideoRelation, ContentFlowImportPayload } from '@/types'
+import type { AppData, Video, Topic, Script, Tag, VideoMetrics, AppSettings, VideoStatus, Platform, PlatformPublish, TransitionKey, DouyinRawRecord, ShipinhaoRawRecord, XiaohongshuRawRecord, VideoRelation, ContentFlowImportPayload, ContentProductionState } from '@/types'
 import { now } from '@/utils/date'
 import { videoId, topicId, scriptId, tagId, metricId, checklistItemId, videoRelationId } from '@/utils/id'
 import { readAppData, writeAppData, writeScriptContent } from '@/services/fileSystem'
@@ -21,6 +21,9 @@ interface AppState {
   updateVideo: (id: string, patch: Partial<Video>) => void
   deleteVideo: (id: string) => void
   moveVideo: (id: string, status: VideoStatus, options?: { overrideWipLimit?: boolean }) => boolean
+  promoteCandidates: (ids: string[], options?: { overrideWipLimit?: boolean }) => boolean
+  archiveCandidates: (ids: string[]) => void
+  restoreCandidates: (ids: string[]) => void
   updateVideoCover: (id: string, orientation: 'portrait' | 'landscape', ext: string | undefined) => void
 
   // Video relations
@@ -78,6 +81,16 @@ interface AppState {
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null
 let pendingSave = false
+
+const productionStateForImport = (
+  disposition?: string,
+  requestedLayer?: ContentProductionState,
+): ContentProductionState | undefined => {
+  if (disposition === 'user_promoted') return 'daily_focus'
+  if (disposition === 'rejected' || disposition === 'skipped' || disposition === 'discarded') return 'closed'
+  if (disposition) return 'candidate'
+  return requestedLayer
+}
 
 const scheduleSave = (getState: () => AppState) => {
   pendingSave = true
@@ -206,7 +219,10 @@ export const useAppStore = create<AppState>()(
       const vid = videoId()
       const sid = scriptId()
       const wordCount = payload.scriptMarkdown.replace(/\s+/g, '').length
-      const status: VideoStatus = payload.scriptMarkdown.trim() ? 'review' : 'scripting'
+      const productionState = productionStateForImport(payload.productionDisposition?.status, payload.productionDisposition?.productionLayer)
+      const status: VideoStatus = productionState === 'candidate'
+        ? 'topic'
+        : payload.scriptMarkdown.trim() ? 'review' : 'scripting'
 
       await writeScriptContent(sid, payload.scriptMarkdown)
 
@@ -216,7 +232,7 @@ export const useAppStore = create<AppState>()(
           id: tid,
           title: payload.topicTitle,
           description: payload.videoDescription,
-          status: 'in_progress',
+          status: productionState === 'candidate' ? 'inspiration' : 'in_progress',
           tagIds: [],
           inspiration: payload.notes,
           linkedVideoId: vid,
@@ -236,7 +252,7 @@ export const useAppStore = create<AppState>()(
           thumbnailNote: payload.thumbnailNote,
           description: payload.videoDescription,
           notes: payload.notes,
-          productionState: payload.productionDisposition?.productionLayer ?? (payload.productionDisposition ? 'ready_reserve' : undefined),
+          productionState,
           qualityStatus: payload.productionDisposition?.status,
           packetId: payload.packetIdentity?.packetId,
           packetVersion: payload.packetIdentity?.packetVersion,
@@ -415,9 +431,14 @@ export const useAppStore = create<AppState>()(
     moveVideo: (id, status, options) => {
       const currentData = get().data
       const currentVideo = currentData?.videos.find(video => video.id === id)
-      const productionStatuses = new Set<VideoStatus>(['filming', 'editing'])
-      const entersProduction = productionStatuses.has(status) && !productionStatuses.has(currentVideo?.status ?? 'topic')
-      const activeProductionCount = currentData?.videos.filter(video => productionStatuses.has(video.status)).length ?? 0
+      const productionStatuses = new Set<VideoStatus>(['scripting', 'review', 'filming', 'editing'])
+      const entersProduction = productionStatuses.has(status) && currentVideo?.productionState === 'candidate'
+      const activeProductionCount = currentData?.videos.filter(video => (
+        video.productionState === 'daily_focus'
+        || video.productionState === 'in_production'
+        || video.status === 'filming'
+        || video.status === 'editing'
+      )).length ?? 0
       if (entersProduction && activeProductionCount >= 2 && !options?.overrideWipLimit) {
         const confirmed = typeof window !== 'undefined' && window.confirm(
           `制作中已有 ${activeProductionCount} 条内容，建议先完成或归档一条。仍要把这条加入制作中吗？`,
@@ -430,6 +451,18 @@ export const useAppStore = create<AppState>()(
         if (!v) return
         const updatedAt = now()
         v.status = status
+        if (entersProduction) {
+          for (const item of s.data.videos) {
+            if (item.id !== v.id && item.productionState === 'daily_focus' && item.status !== 'filming' && item.status !== 'editing') {
+              item.productionState = 'ready_reserve'
+              item.updatedAt = updatedAt
+            }
+          }
+          v.productionState = 'daily_focus'
+        }
+        if (status === 'filming' || status === 'editing') v.productionState = 'in_production'
+        if (status === 'published' || status === 'archived') v.productionState = 'closed'
+        if (status === 'topic' && v.productionState === 'closed') v.productionState = 'candidate'
         v.statusHistory.push({ status, changedAt: updatedAt })
         v.updatedAt = updatedAt
         if (status === 'scripting' && !v.scriptId) {
@@ -462,6 +495,86 @@ export const useAppStore = create<AppState>()(
       })
       scheduleSave(get)
       return true
+    },
+
+    promoteCandidates: (ids, options) => {
+      const uniqueIds = [...new Set(ids)]
+      if (uniqueIds.length === 0) return false
+      const data = get().data
+      if (!data) return false
+      const candidates = data.videos.filter(video => uniqueIds.includes(video.id) && video.productionState === 'candidate')
+      if (candidates.length === 0) return false
+      const activeCount = data.videos.filter(video => video.productionState === 'daily_focus' || video.productionState === 'in_production').length
+      if (activeCount >= 2 && !options?.overrideWipLimit) {
+        const confirmed = typeof window !== 'undefined' && window.confirm(
+          `制作中已有 ${activeCount} 条内容。仍要采用所选候选吗？第一条会成为今日焦点，其余进入备拍。`,
+        )
+        if (!confirmed) return false
+      }
+      set(s => {
+        if (!s.data) return
+        const updatedAt = now()
+        for (const item of s.data.videos) {
+          if (item.productionState === 'daily_focus' && item.status !== 'filming' && item.status !== 'editing') {
+            item.productionState = 'ready_reserve'
+            item.updatedAt = updatedAt
+          }
+        }
+        candidates.forEach((candidate, index) => {
+          const video = s.data?.videos.find(item => item.id === candidate.id)
+          if (!video) return
+          video.productionState = index === 0 ? 'daily_focus' : 'ready_reserve'
+          if (video.status === 'topic') {
+            video.status = 'review'
+            video.statusHistory.push({ status: 'review', changedAt: updatedAt })
+          }
+          video.updatedAt = updatedAt
+          const topic = s.data?.topics.find(item => item.id === video.topicId || item.linkedVideoId === video.id)
+          if (topic && topic.status !== 'done') {
+            topic.status = 'in_progress'
+            topic.updatedAt = updatedAt
+          }
+        })
+      })
+      scheduleSave(get)
+      return true
+    },
+
+    archiveCandidates: (ids) => {
+      const uniqueIds = new Set(ids)
+      set(s => {
+        if (!s.data) return
+        const updatedAt = now()
+        for (const video of s.data.videos) {
+          if (!uniqueIds.has(video.id) || video.productionState !== 'candidate') continue
+          video.status = 'archived'
+          video.productionState = 'closed'
+          video.statusHistory.push({ status: 'archived', changedAt: updatedAt })
+          video.updatedAt = updatedAt
+        }
+      })
+      scheduleSave(get)
+    },
+
+    restoreCandidates: (ids) => {
+      const uniqueIds = new Set(ids)
+      set(s => {
+        if (!s.data) return
+        const updatedAt = now()
+        for (const video of s.data.videos) {
+          if (!uniqueIds.has(video.id) || video.productionState !== 'closed' || video.status !== 'archived') continue
+          video.status = 'topic'
+          video.productionState = 'candidate'
+          video.statusHistory.push({ status: 'topic', changedAt: updatedAt })
+          video.updatedAt = updatedAt
+          const topic = s.data.topics.find(item => item.id === video.topicId || item.linkedVideoId === video.id)
+          if (topic && topic.status !== 'done') {
+            topic.status = 'inspiration'
+            topic.updatedAt = updatedAt
+          }
+        }
+      })
+      scheduleSave(get)
     },
 
     // ---- Topics ----

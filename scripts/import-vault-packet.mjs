@@ -3,13 +3,16 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   productionStateForVideoStatus,
+  productionStateForDisposition,
   resolvePortfolioProductionState,
+  summarizeProductionWip,
+  videoStatusForProductionState,
 } from "./lib/production-state.mjs";
 
 const VALID_SHOOTING_FORMATS = new Set(["landscape", "portrait", "talking", "demo", "talking_demo"]);
 const IMPORT_RESETTABLE_STATUSES = new Set(["topic", "scripting", "review"]);
 const PROTECTED_USER_WORK_STATUSES = new Set(["filming", "editing", "published", "archived"]);
-const PRODUCTION_READY_STATUSES = new Set(["auto_ready", "user_promoted"]);
+const CLOSED_DISPOSITION_STATUSES = new Set(["rejected", "skipped", "discarded"]);
 
 const args = parseArgs(process.argv.slice(2));
 const date = args.date || todayId();
@@ -44,7 +47,7 @@ if (isDiscardedImport(inputJson)) {
   process.exit(0);
 }
 const productionGate = readProductionGate(inputJson);
-if (!productionGate.eligible) {
+if (productionGate.closed) {
   console.log(JSON.stringify({
     ok: true,
     date,
@@ -53,7 +56,7 @@ if (!productionGate.eligible) {
     skipped: true,
     intentionalSkip: true,
     productionReady: false,
-    reason: "packet-not-production-ready",
+    reason: "packet-closed",
     dispositionStatus: productionGate.status,
     productionLayer: productionGate.productionLayer,
   }, null, 2));
@@ -76,6 +79,7 @@ const result = await importPacket({
   importRelativePath,
   sourceHash,
   portfolioProductionState,
+  productionGate,
 });
 
 console.log(JSON.stringify({
@@ -86,7 +90,7 @@ console.log(JSON.stringify({
   ...result,
 }, null, 2));
 
-async function importPacket({ dataDir, payload, packetReview, importRelativePath, sourceHash, portfolioProductionState }) {
+async function importPacket({ dataDir, payload, packetReview, importRelativePath, sourceHash, portfolioProductionState, productionGate }) {
   const timestamp = new Date().toISOString();
   const importMarker = `vault-import:${importRelativePath}`;
   const topicsPath = path.join(dataDir, "topics.json");
@@ -105,20 +109,38 @@ async function importPacket({ dataDir, payload, packetReview, importRelativePath
     video = videos.find((item) => normalizeTitle(item.title) === normalizeTitle(payload.videoTitle));
   }
   const isNewVideo = !video;
+  if (video && importedSourceHash(video) === sourceHash) {
+    return {
+      imported: "unchanged",
+      topicId: video.topicId,
+      videoId: video.id,
+      scriptId: video.scriptId,
+      marker: importMarker,
+      sourceHash,
+      productionReady: productionGate.status === "user_promoted",
+      dispositionStatus: productionGate.status,
+      productionState: video.productionState,
+      scriptPreserved: true,
+      idempotent: true,
+    };
+  }
+
+  const desiredProductionState = productionStateForDisposition(productionGate.status);
+  const desiredStatus = videoStatusForProductionState(desiredProductionState);
 
   if (!video) {
     video = {
       id: genId("vid"),
       title: payload.videoTitle,
-      status: "review",
+      status: desiredStatus,
       tagIds: [],
       shootingFormats: payload.shootingFormats,
-      statusHistory: [{ status: "review", changedAt: timestamp }],
+      statusHistory: [{ status: desiredStatus, changedAt: timestamp }],
       platforms: [],
       thumbnailNote: payload.thumbnailNote,
       description: payload.videoDescription,
       notes: appendImportMarker(payload.notes, importMarker, sourceHash),
-      ...videoPacketMetadata(payload, packetReview, portfolioProductionState),
+      ...videoPacketMetadata(payload, packetReview, desiredProductionState),
       createdAt: timestamp,
       updatedAt: timestamp,
     };
@@ -134,7 +156,7 @@ async function importPacket({ dataDir, payload, packetReview, importRelativePath
       id: genId("topic"),
       title: payload.topicTitle,
       description: payload.videoDescription,
-      status: "in_progress",
+      status: desiredProductionState === "candidate" ? "inspiration" : "in_progress",
       tagIds: [],
       inspiration: appendImportMarker(payload.notes, importMarker, sourceHash),
       linkedVideoId: video.id,
@@ -165,15 +187,22 @@ async function importPacket({ dataDir, payload, packetReview, importRelativePath
   }
 
   const wordCount = payload.scriptMarkdown.replace(/\s+/g, "").length;
-  const nextStatus = isNewVideo || IMPORT_RESETTABLE_STATUSES.has(video.status) ? "review" : video.status || "review";
+  const nextStatus = isNewVideo || IMPORT_RESETTABLE_STATUSES.has(video.status) ? desiredStatus : video.status || desiredStatus;
   const statusChanged = video.status !== nextStatus;
   const protectUserWork = !isNewVideo && PROTECTED_USER_WORK_STATUSES.has(video.status);
+  const currentScriptPath = path.join(dataDir, "scripts", `${script.id}.md`);
+  const currentScript = isNewVideo ? "" : await readText(currentScriptPath, "");
+  const currentScriptHash = currentScript ? sha256(normalizeHashInput(currentScript)) : "";
+  const importedScriptHash = String(video.importedScriptHash || "").replace(/^sha256:/u, "");
+  const hasManualScriptChanges = Boolean(currentScriptHash && importedScriptHash && currentScriptHash !== importedScriptHash);
 
   if (!protectUserWork) {
     topic.title = payload.topicTitle;
     topic.description = payload.videoDescription;
   }
-  topic.status = topic.status === "done" ? topic.status : "in_progress";
+  topic.status = topic.status === "done"
+    ? topic.status
+    : desiredProductionState === "candidate" ? "inspiration" : "in_progress";
   topic.inspiration = appendImportMarker(protectUserWork ? topic.inspiration : payload.notes, importMarker, sourceHash);
   topic.linkedVideoId = video.id;
   topic.updatedAt = timestamp;
@@ -188,8 +217,9 @@ async function importPacket({ dataDir, payload, packetReview, importRelativePath
   video.topicId = topic.id;
   video.scriptId = script.id;
   video.notes = appendImportMarker(protectUserWork ? video.notes : payload.notes, importMarker, sourceHash);
-  Object.assign(video, videoPacketMetadata(payload, packetReview, portfolioProductionState));
+  Object.assign(video, videoPacketMetadata(payload, packetReview, desiredProductionState));
   video.productionState = productionStateForVideoStatus(video.status, video.productionState);
+  video.importedScriptHash = `sha256:${sha256(normalizeHashInput(payload.scriptMarkdown))}`;
   video.updatedAt = timestamp;
   if (statusChanged) {
     video.statusHistory = [...(video.statusHistory || []), { status: nextStatus, changedAt: timestamp }];
@@ -207,7 +237,20 @@ async function importPacket({ dataDir, payload, packetReview, importRelativePath
 
   await mkdir(path.join(dataDir, "scripts"), { recursive: true });
   if (!protectUserWork) {
-    await writeFile(path.join(dataDir, "scripts", `${script.id}.md`), payload.scriptMarkdown, "utf8");
+    if (currentScript && currentScript !== payload.scriptMarkdown) {
+      await preserveScriptVersion({
+        dataDir,
+        script,
+        content: currentScript,
+        source: hasManualScriptChanges ? "manual" : "import",
+        timestamp,
+      });
+    }
+    await writeFile(currentScriptPath, payload.scriptMarkdown, "utf8");
+  }
+
+  if (desiredProductionState === "daily_focus") {
+    demotePreviousDailyFocus(videos, video.id, timestamp);
   }
   await writeJson(topicsPath, topics);
   await writeJson(videosPath, videos);
@@ -220,11 +263,13 @@ async function importPacket({ dataDir, payload, packetReview, importRelativePath
     scriptId: script.id,
     marker: importMarker,
     sourceHash,
-    productionReady: true,
+    productionReady: productionGate.status === "user_promoted",
     dispositionStatus: payload.productionDisposition?.status || "legacy",
     productionState: video.productionState,
     scriptPreserved: protectUserWork,
+    previousManualScriptPreserved: !protectUserWork && hasManualScriptChanges,
     protectedStatus: protectUserWork ? video.status : undefined,
+    wip: summarizeProductionWip(videos),
   };
 }
 
@@ -284,10 +329,10 @@ function readProductionGate(input) {
     : source.productionDisposition && typeof source.productionDisposition === "object" && !Array.isArray(source.productionDisposition)
       ? source.productionDisposition
       : null;
-  if (!disposition) return { eligible: true, status: "legacy", productionLayer: "" };
+  if (!disposition) return { closed: false, status: "legacy", productionLayer: "candidate" };
   const status = readStringValue(disposition.status);
   return {
-    eligible: PRODUCTION_READY_STATUSES.has(status),
+    closed: CLOSED_DISPOSITION_STATUSES.has(status),
     status: status || "invalid",
     productionLayer: readStringValue(disposition.productionLayer),
   };
@@ -343,6 +388,29 @@ function videoPacketMetadata(payload, packetReview, portfolioProductionState) {
   }
   if (payload.complianceReview) metadata.complianceReport = payload.complianceReview;
   return metadata;
+}
+
+function importedSourceHash(video) {
+  const match = String(video?.notes || "").match(/Source-Hash: sha256:([a-f0-9]{64})/u);
+  return match?.[1] || "";
+}
+
+function demotePreviousDailyFocus(videos, currentVideoId, timestamp) {
+  for (const item of videos) {
+    if (item.id === currentVideoId || item.productionState !== "daily_focus") continue;
+    if (PROTECTED_USER_WORK_STATUSES.has(item.status)) continue;
+    item.productionState = "ready_reserve";
+    item.updatedAt = timestamp;
+  }
+}
+
+async function preserveScriptVersion({ dataDir, script, content, source, timestamp }) {
+  const historyDir = path.join(dataDir, "scripts", "history");
+  await mkdir(historyDir, { recursive: true });
+  const version = Math.max(Number(script.version) || 1, 1);
+  const suffix = String(timestamp).replace(/[:.]/g, "-");
+  const filename = `${script.id}-v${version}-${source}-${suffix}.md`;
+  await writeFile(path.join(historyDir, filename), content, "utf8");
 }
 
 function isDiscardedImport(input) {
@@ -463,6 +531,14 @@ function readShootingFormats(value) {
 async function readJson(filePath, fallback) {
   try {
     return parseJsonText(await readFile(filePath, "utf8"));
+  } catch {
+    return fallback;
+  }
+}
+
+async function readText(filePath, fallback) {
+  try {
+    return await readFile(filePath, "utf8");
   } catch {
     return fallback;
   }

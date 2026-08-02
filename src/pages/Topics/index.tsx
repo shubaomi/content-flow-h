@@ -42,6 +42,9 @@ export function Topics() {
   const addScript = useAppStore(s => s.addScript)
   const updateScript = useAppStore(s => s.updateScript)
   const videos = useAppStore(s => s.data?.videos ?? [])
+  const promoteCandidates = useAppStore(s => s.promoteCandidates)
+  const archiveCandidates = useAppStore(s => s.archiveCandidates)
+  const restoreCandidates = useAppStore(s => s.restoreCandidates)
 
   const [filterStatus, setFilterStatus] = useState<TopicStatus | 'all'>('inspiration')
   const [modal, setModal] = useState<{ mode: 'new' | 'edit'; topic?: Topic } | null>(null)
@@ -52,12 +55,35 @@ export function Topics() {
   const [linkScriptId, setLinkScriptId] = useState<string>('')
   const [linkVideoModal, setLinkVideoModal] = useState<Topic | null>(null)
   const [linkVideoId, setLinkVideoId] = useState<string>('')
+  const [selectedCandidateIds, setSelectedCandidateIds] = useState<string[]>([])
   const linkTopicToVideo = useAppStore(s => s.linkTopicToVideo)
 
   const filtered = useMemo(() => {
     if (filterStatus === 'all') return topics
     return topics.filter(t => t.status === filterStatus)
   }, [topics, filterStatus])
+  const candidateVideos = useMemo(
+    () => videos.filter(video => video.productionState === 'candidate' && video.status !== 'archived'),
+    [videos],
+  )
+  const restorableVideos = useMemo(
+    () => videos.filter(video => video.productionState === 'closed' && video.status === 'archived' && Boolean(video.packetId)),
+    [videos],
+  )
+  const selectedCandidates = selectedCandidateIds.filter(id => candidateVideos.some(video => video.id === id))
+
+  const toggleCandidate = (id: string) => {
+    setSelectedCandidateIds(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id])
+  }
+
+  const handlePromoteCandidates = () => {
+    if (promoteCandidates(selectedCandidates)) setSelectedCandidateIds([])
+  }
+
+  const handleArchiveCandidates = () => {
+    archiveCandidates(selectedCandidates)
+    setSelectedCandidateIds([])
+  }
 
   const openNew = () => {
     setForm({ title: '', description: '', inspiration: '' })
@@ -151,8 +177,8 @@ export function Topics() {
 
   return (
     <PageContainer
-      title="选题库"
-      subtitle={`${topics.length} 个选题`}
+      title="候选库存"
+      subtitle={`${candidateVideos.length} 条候选，采用后才进入制作中`}
       actions={
         <Button variant="primary" size="sm" onClick={openNew}>
           <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
@@ -162,6 +188,68 @@ export function Topics() {
         </Button>
       }
     >
+      <section style={{ marginBottom: 28 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 12 }}>
+          <div>
+            <h2 style={{ fontSize: 14, fontWeight: 650, color: 'var(--text-primary)' }}>内容包候选</h2>
+            <p style={{ marginTop: 4, fontSize: 12, color: 'var(--text-secondary)' }}>
+              自动同步和历史补录只会进入这里，不占用制作中名额。
+            </p>
+          </div>
+          {selectedCandidates.length > 0 && (
+            <div style={{ display: 'flex', gap: 8 }}>
+              <Button variant="secondary" size="sm" onClick={handleArchiveCandidates}>归档所选</Button>
+              <Button variant="primary" size="sm" onClick={handlePromoteCandidates}>采用所选</Button>
+            </div>
+          )}
+        </div>
+
+        {candidateVideos.length === 0 ? (
+          <div style={{ borderTop: '1px solid var(--border-subtle)', borderBottom: '1px solid var(--border-subtle)', padding: '22px 0', color: 'var(--text-secondary)', fontSize: 13 }}>
+            暂无待决定候选。新的今日内容包会自动同步到这里。
+          </div>
+        ) : (
+          <div style={{ borderTop: '1px solid var(--border-subtle)' }}>
+            {candidateVideos.map(video => {
+              const selected = selectedCandidates.includes(video.id)
+              return (
+                <label key={video.id} style={{ display: 'grid', gridTemplateColumns: '24px minmax(0, 1fr) auto', gap: 12, alignItems: 'center', padding: '12px 4px', borderBottom: '1px solid var(--border-subtle)', cursor: 'pointer' }}>
+                  <input type="checkbox" checked={selected} onChange={() => toggleCandidate(video.id)} aria-label={`选择 ${video.title}`} />
+                  <span style={{ minWidth: 0 }}>
+                    <strong style={{ display: 'block', fontSize: 13, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{video.title}</strong>
+                    <span style={{ display: 'block', marginTop: 3, fontSize: 11, color: 'var(--text-tertiary)' }}>
+                      {video.editorialScore != null ? `审稿 ${Math.round(video.editorialScore * 100)} 分 · ` : ''}{fromNow(video.updatedAt)}
+                    </span>
+                  </span>
+                  <button type="button" onClick={event => { event.preventDefault(); if (promoteCandidates([video.id])) setSelectedCandidateIds([]) }} style={{ border: 'none', background: 'transparent', color: 'var(--accent)', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+                    采用
+                  </button>
+                </label>
+              )
+            })}
+          </div>
+        )}
+
+        {restorableVideos.length > 0 && (
+          <details style={{ marginTop: 12 }}>
+            <summary style={{ cursor: 'pointer', fontSize: 12, color: 'var(--text-secondary)' }}>已归档候选（{restorableVideos.length}）</summary>
+            <div style={{ marginTop: 8, borderTop: '1px solid var(--border-subtle)' }}>
+              {restorableVideos.map(video => (
+                <div key={video.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '10px 4px', borderBottom: '1px solid var(--border-subtle)' }}>
+                  <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{video.title}</span>
+                  <button type="button" onClick={() => restoreCandidates([video.id])} style={{ border: 'none', background: 'transparent', color: 'var(--accent)', fontSize: 12, cursor: 'pointer' }}>恢复</button>
+                </div>
+              ))}
+            </div>
+          </details>
+        )}
+      </section>
+
+      <div style={{ marginBottom: 12 }}>
+        <h2 style={{ fontSize: 14, fontWeight: 650, color: 'var(--text-primary)' }}>手动灵感</h2>
+        <p style={{ marginTop: 4, fontSize: 12, color: 'var(--text-secondary)' }}>仅保留你在 ContentFlow 内临时补充的生产灵感。</p>
+      </div>
+
       {/* Status filter */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginBottom: 20, flexWrap: 'wrap' }}>
         <button

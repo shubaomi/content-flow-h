@@ -11,14 +11,14 @@ import { ALL_SHOOTING_FORMATS } from '@/types'
 
 const formatSet = new Set<string>(ALL_SHOOTING_FORMATS)
 const activeStatuses = new Set<VideoStatus>(['topic', 'scripting', 'review', 'filming', 'editing'])
-const productionReadyStatuses = new Set(['auto_ready', 'user_promoted'])
+const closedDispositionStatuses = new Set(['rejected', 'skipped', 'discarded'])
 
 export function parseContentFlowImport(input: unknown): ContentFlowImportPayload {
   const source = readRecord(input)
   const payload = readRecord(source.contentFlowImport ?? source)
   const productionDisposition = readProductionDisposition(payload.productionDisposition ?? source.productionDisposition)
-  if (productionDisposition && !productionReadyStatuses.has(productionDisposition.status)) {
-    throw new Error(`稿件当前状态为 ${productionDisposition.status}，尚未通过质量门或人工采用，不能进入 ContentFlow`)
+  if (productionDisposition && closedDispositionStatuses.has(productionDisposition.status)) {
+    throw new Error(`稿件当前状态为 ${productionDisposition.status}，已关闭，不能进入 ContentFlow`)
   }
   const commercialIntent = readCommercialIntent(payload.commercialIntent ?? source.commercialIntent)
   const viewpointSource = readViewpointSource(payload.viewpointSource ?? source.viewpointSource)
@@ -86,6 +86,11 @@ export function buildContentFlowSnapshot(data: AppData): ContentFlowStateSnapsho
   const fourteenDaysAgo = Date.now() - 14 * 24 * 60 * 60 * 1000
   const activeVideos = data.videos
     .filter(video => activeStatuses.has(video.status))
+    .filter(video => video.productionState === 'daily_focus' || video.productionState === 'in_production' || video.status === 'filming' || video.status === 'editing')
+    .map(toVideoEvidence)
+  const candidateVideos = data.videos
+    .filter(video => activeStatuses.has(video.status))
+    .filter(video => video.productionState === 'candidate' || (!video.productionState && video.status !== 'filming' && video.status !== 'editing'))
     .map(toVideoEvidence)
 
   const recentlyPublished = data.videos
@@ -102,7 +107,7 @@ export function buildContentFlowSnapshot(data: AppData): ContentFlowStateSnapsho
   const platformStatusCounts = countPlatformStatuses(data.videos)
 
   return {
-    schemaVersion: '1.1',
+    schemaVersion: '1.2',
     source: 'content-flow-h',
     generatedAt,
     summary: {
@@ -113,12 +118,13 @@ export function buildContentFlowSnapshot(data: AppData): ContentFlowStateSnapsho
       activeVideoCount: activeVideos.length,
       pendingCoverCount: activeVideos.filter(video => !video.hasCoverPortrait && !video.hasCoverLandscape).length,
       platformStatusCounts,
-      candidateCount: activeVideos.filter(video => video.productionState === 'candidate' || !video.productionState).length,
-      readyReserveCount: activeVideos.filter(video => video.productionState === 'ready_reserve').length,
+      candidateCount: candidateVideos.length,
+      readyReserveCount: data.videos.filter(video => activeStatuses.has(video.status) && video.productionState === 'ready_reserve').length,
       dailyFocusCount: activeVideos.filter(video => video.productionState === 'daily_focus').length,
       inProductionCount: activeVideos.filter(video => video.status === 'filming' || video.status === 'editing').length,
     },
     activeVideos,
+    candidateVideos,
     stuckItems: activeVideos.filter(video => video.status === 'topic' || video.status === 'scripting'),
     recentlyPublished,
     recentlyClosed,

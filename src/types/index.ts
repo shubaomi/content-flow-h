@@ -103,6 +103,7 @@ export interface Video {
   packetId?: string
   packetVersion?: number
   packetContentHash?: string
+  importedScriptHash?: string
   editorialStatus?: string
   editorialScore?: number
   complianceStatus?: ComplianceStatus
@@ -179,7 +180,7 @@ export interface ContentFlowImportPayload {
 }
 
 export interface ContentFlowStateSnapshot {
-  schemaVersion: '1.0' | '1.1'
+  schemaVersion: '1.0' | '1.1' | '1.2'
   source: 'content-flow-h'
   generatedAt: string
   summary: {
@@ -194,6 +195,10 @@ export interface ContentFlowStateSnapshot {
     readyReserveCount?: number
     dailyFocusCount?: number
     inProductionCount?: number
+    recordedThisWeek?: number
+    publishedThisWeek?: number
+    averageAdoptToPublishHours?: number | null
+    effectiveFeedbackCount?: number
   }
   activeVideos: Array<{
     id: string
@@ -230,6 +235,7 @@ export interface ContentFlowStateSnapshot {
     editorialScore?: number
     complianceStatus?: ComplianceStatus
   }>
+  candidateVideos?: ContentFlowStateSnapshot['activeVideos']
   stuckItems: Array<{
     id: string
     title: string

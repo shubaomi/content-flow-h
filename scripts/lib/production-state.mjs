@@ -1,5 +1,6 @@
 const IN_PRODUCTION_STATUSES = new Set(["filming", "editing"]);
 const CLOSED_STATUSES = new Set(["published", "archived"]);
+const ACTIVE_PRODUCTION_STATES = new Set(["daily_focus", "in_production"]);
 
 export function resolvePortfolioProductionState({ portfolio, date, payload, importRelativePath }) {
   if (!portfolio || String(portfolio.date || "") !== String(date || "")) return "";
@@ -21,9 +22,24 @@ export function productionStateForVideoStatus(status, currentState = "") {
   return currentState;
 }
 
+export function productionStateForDisposition(dispositionStatus) {
+  if (dispositionStatus === "user_promoted") return "daily_focus";
+  if (["rejected", "skipped", "discarded"].includes(dispositionStatus)) return "closed";
+  return "candidate";
+}
+
+export function videoStatusForProductionState(productionState) {
+  if (productionState === "candidate") return "topic";
+  if (productionState === "closed") return "archived";
+  return "review";
+}
+
 export function summarizeProductionWip(videos, maxInProduction = 2) {
   const inProductionCount = Array.isArray(videos)
-    ? videos.filter((video) => IN_PRODUCTION_STATUSES.has(video?.status)).length
+    ? videos.filter((video) => (
+      IN_PRODUCTION_STATUSES.has(video?.status)
+      || ACTIVE_PRODUCTION_STATES.has(video?.productionState)
+    )).length
     : 0;
 
   return {

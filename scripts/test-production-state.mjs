@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  productionStateForDisposition,
   productionStateForVideoStatus,
   resolvePortfolioProductionState,
   summarizeProductionWip,
@@ -47,6 +48,10 @@ assert.equal(productionStateForVideoStatus("editing", "ready_reserve"), "in_prod
 assert.equal(productionStateForVideoStatus("published", "daily_focus"), "closed");
 assert.equal(productionStateForVideoStatus("archived", "ready_reserve"), "closed");
 assert.equal(productionStateForVideoStatus("review", "daily_focus"), "daily_focus");
+assert.equal(productionStateForDisposition("user_promoted"), "daily_focus");
+assert.equal(productionStateForDisposition("auto_ready"), "candidate");
+assert.equal(productionStateForDisposition("manual_decision"), "candidate");
+assert.equal(productionStateForDisposition("skipped"), "closed");
 
 assert.deepEqual(summarizeProductionWip([
   { status: "filming" },
@@ -54,6 +59,15 @@ assert.deepEqual(summarizeProductionWip([
   { status: "review" },
 ]), {
   inProductionCount: 2,
+  maxInProduction: 2,
+  overLimit: false,
+});
+
+assert.deepEqual(summarizeProductionWip([
+  { status: "review", productionState: "daily_focus" },
+  { status: "topic", productionState: "candidate" },
+]), {
+  inProductionCount: 1,
   maxInProduction: 2,
   overLimit: false,
 });
