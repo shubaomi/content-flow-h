@@ -170,6 +170,34 @@ try {
   assert.equal(repeated.imported, "unchanged");
   assert.equal(repeated.idempotent, true);
 
+  const videoCountBeforeIncomplete = (await readJson("videos.json")).length;
+  await writeImport({
+    contentFlowImport: {
+      topicTitle: "Incomplete candidate",
+      videoTitle: "Incomplete candidate",
+      scriptMarkdown: "",
+      shootingFormats: ["talking"],
+      packetIdentity: { packetId: "packet-2026-07-05", packetVersion: 1, contentHash: "incomplete-hash" },
+      productionDisposition: { status: "failed", productionLayer: "candidate" },
+    },
+  }, { date: "2026-07-05" });
+  const incomplete = await runImport("2026-07-05");
+  assert.equal(incomplete.skipped, true);
+  assert.equal(incomplete.reason, "packet-incomplete");
+  assert.equal(incomplete.intentionalSkip, true);
+  assert.equal((await readJson("videos.json")).length, videoCountBeforeIncomplete);
+
+  await writeImport({
+    topicTitle: "Closed incomplete candidate",
+    videoTitle: "Closed incomplete candidate",
+    scriptMarkdown: "",
+    productionDisposition: { status: "rejected", productionLayer: "candidate" },
+  }, { date: "2026-07-06" });
+  const closedIncomplete = await runImport("2026-07-06");
+  assert.equal(closedIncomplete.skipped, true);
+  assert.equal(closedIncomplete.reason, "packet-closed");
+  assert.equal(closedIncomplete.dispositionStatus, "rejected");
+
   await writeImport({
     lifecycle: { status: "discarded" },
     topicTitle: "废弃选题",
@@ -189,6 +217,8 @@ try {
     ready,
     promoted,
     repeated,
+    incomplete,
+    closedIncomplete,
     discarded,
     statusAfterReimport: updatedVideos[0].status,
   }, null, 2));

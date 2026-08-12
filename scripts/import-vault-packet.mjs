@@ -62,6 +62,21 @@ if (productionGate.closed) {
   }, null, 2));
   process.exit(0);
 }
+if (!hasImportableScript(inputJson)) {
+  console.log(JSON.stringify({
+    ok: true,
+    date,
+    inputPath,
+    dataDir,
+    skipped: true,
+    intentionalSkip: true,
+    productionReady: false,
+    reason: "packet-incomplete",
+    dispositionStatus: productionGate.status,
+    productionLayer: productionGate.productionLayer,
+  }, null, 2));
+  process.exit(0);
+}
 const payload = parseContentFlowImport(inputJson);
 const packetReview = vaultDir ? await readJson(path.join(vaultDir, "packet-reviews", `${date}.json`), null) : null;
 const contentPortfolio = vaultDir ? await readJson(path.join(vaultDir, "state", "content-portfolio-latest.json"), null) : null;
@@ -336,6 +351,14 @@ function readProductionGate(input) {
     status: status || "invalid",
     productionLayer: readStringValue(disposition.productionLayer),
   };
+}
+
+function hasImportableScript(input) {
+  const source = input && typeof input === "object" && !Array.isArray(input) ? input : {};
+  const payload = source.contentFlowImport && typeof source.contentFlowImport === "object" && !Array.isArray(source.contentFlowImport)
+    ? source.contentFlowImport
+    : source;
+  return Boolean(readStringValue(payload.scriptMarkdown));
 }
 
 function readPacketIdentity(value) {
