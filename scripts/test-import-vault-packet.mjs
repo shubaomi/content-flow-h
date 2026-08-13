@@ -103,6 +103,38 @@ try {
   const manualVideo = (await readJson("videos.json")).find((item) => item.packetId === "packet-2026-07-04");
   assert.equal(manualVideo.status, "topic");
 
+  const manualScript = (await readJson("scripts.json")).find((item) => item.id === manualVideo.scriptId);
+  const manualScriptPath = path.join(tempDir, "scripts", `${manualScript.id}.md`);
+  await writeFile(manualScriptPath, "这是我在 ContentFlow 里亲自修改的终稿，后续同步不能覆盖。", "utf8");
+  await writeImport({
+    topicTitle: "待人工决定的稿件（新同步版本）",
+    videoTitle: "待人工决定的稿件（新同步版本）",
+    scriptMarkdown: "Psychelog 后续同步的新版本，不应覆盖 ContentFlow 人工终稿。",
+    shootingFormats: ["talking"],
+    packetIdentity: { packetId: "packet-2026-07-04", packetVersion: 2, contentHash: "manual-hash-v2" },
+    productionDisposition: { status: "manual_decision", productionLayer: "candidate" },
+  }, { date: "2026-07-04" });
+  const manualReimport = await runImport("2026-07-04");
+  assert.equal(manualReimport.imported, "updated");
+  assert.equal(manualReimport.scriptPreserved, true);
+  assert.equal(manualReimport.previousManualScriptPreserved, true);
+  assert.equal(await readFile(manualScriptPath, "utf8"), "这是我在 ContentFlow 里亲自修改的终稿，后续同步不能覆盖。");
+  assert.equal((await readJson("videos.json")).find((item) => item.id === manualVideo.id).status, "topic");
+
+  await writeImport({
+    topicTitle: "我来改终稿的稿件",
+    videoTitle: "我来改终稿的稿件",
+    scriptMarkdown: "进入 ContentFlow 后由本人继续修改。",
+    shootingFormats: ["talking"],
+    packetIdentity: { packetId: "packet-2026-07-07", packetVersion: 1, contentHash: "needs-edit-hash" },
+    productionDisposition: { status: "needs_edit", productionLayer: "candidate" },
+  }, { date: "2026-07-07" });
+  const needsEdit = await runImport("2026-07-07");
+  assert.equal(needsEdit.imported, "created");
+  assert.equal(needsEdit.productionState, "candidate");
+  const needsEditVideo = (await readJson("videos.json")).find((item) => item.packetId === "packet-2026-07-07");
+  assert.equal(needsEditVideo.status, "topic");
+
   await writeImport({
     topicTitle: "通过质量门的稿件",
     videoTitle: "通过质量门的稿件",
@@ -214,6 +246,8 @@ try {
     first,
     second,
     manualDecision,
+    manualReimport,
+    needsEdit,
     ready,
     promoted,
     repeated,

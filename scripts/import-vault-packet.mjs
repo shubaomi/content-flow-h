@@ -204,12 +204,14 @@ async function importPacket({ dataDir, payload, packetReview, importRelativePath
   const wordCount = payload.scriptMarkdown.replace(/\s+/g, "").length;
   const nextStatus = isNewVideo || IMPORT_RESETTABLE_STATUSES.has(video.status) ? desiredStatus : video.status || desiredStatus;
   const statusChanged = video.status !== nextStatus;
-  const protectUserWork = !isNewVideo && PROTECTED_USER_WORK_STATUSES.has(video.status);
   const currentScriptPath = path.join(dataDir, "scripts", `${script.id}.md`);
   const currentScript = isNewVideo ? "" : await readText(currentScriptPath, "");
   const currentScriptHash = currentScript ? sha256(normalizeHashInput(currentScript)) : "";
   const importedScriptHash = String(video.importedScriptHash || "").replace(/^sha256:/u, "");
   const hasManualScriptChanges = Boolean(currentScriptHash && importedScriptHash && currentScriptHash !== importedScriptHash);
+  const protectUserWork = !isNewVideo && (
+    PROTECTED_USER_WORK_STATUSES.has(video.status) || hasManualScriptChanges
+  );
 
   if (!protectUserWork) {
     topic.title = payload.topicTitle;
@@ -282,7 +284,7 @@ async function importPacket({ dataDir, payload, packetReview, importRelativePath
     dispositionStatus: payload.productionDisposition?.status || "legacy",
     productionState: video.productionState,
     scriptPreserved: protectUserWork,
-    previousManualScriptPreserved: !protectUserWork && hasManualScriptChanges,
+    previousManualScriptPreserved: hasManualScriptChanges,
     protectedStatus: protectUserWork ? video.status : undefined,
     wip: summarizeProductionWip(videos),
   };
