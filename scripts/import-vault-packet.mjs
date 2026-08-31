@@ -8,6 +8,7 @@ import {
   summarizeProductionWip,
   videoStatusForProductionState,
 } from "./lib/production-state.mjs";
+import { validateVaultRuntimeContract } from "./lib/runtime-contract-validation.mjs";
 
 const VALID_SHOOTING_FORMATS = new Set(["landscape", "portrait", "talking", "demo", "talking_demo"]);
 const IMPORT_RESETTABLE_STATUSES = new Set(["topic", "scripting", "review"]);
@@ -34,7 +35,7 @@ const importRelativePath = args.input
   : `contentflow-import/${date}.json`;
 const inputText = await readFile(inputPath, "utf8");
 const sourceHash = sha256(normalizeHashInput(inputText));
-const inputJson = parseJsonText(inputText);
+let inputJson = parseJsonText(inputText);
 if (isDiscardedImport(inputJson)) {
   console.log(JSON.stringify({
     ok: true,
@@ -76,6 +77,19 @@ if (!hasImportableScript(inputJson)) {
     productionLayer: productionGate.productionLayer,
   }, null, 2));
   process.exit(0);
+}
+if (vaultDir) {
+  const source = readRecord(inputJson);
+  const rawPayload = readRecord(source.contentFlowImport ?? source);
+  const validatedPayload = await validateVaultRuntimeContract(
+    path.join(vaultDir, "contracts", "runtime-contracts.json"),
+    "contentFlowImport",
+    rawPayload,
+    { allowVersionlessLegacyWithoutManifest: true },
+  );
+  inputJson = source.contentFlowImport
+    ? { ...source, contentFlowImport: validatedPayload }
+    : validatedPayload;
 }
 const payload = parseContentFlowImport(inputJson);
 const packetReview = vaultDir ? await readJson(path.join(vaultDir, "packet-reviews", `${date}.json`), null) : null;
