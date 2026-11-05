@@ -559,12 +559,13 @@ function readShootingFormats(value) {
   if (value === undefined) return ["talking"];
   if (!Array.isArray(value)) throw new Error("shootingFormats must be an array");
   const formats = value.map((item) => {
+    if (item === "screen-capture" || item === "whiteboard-overlay") return "demo";
     if (typeof item !== "string" || !VALID_SHOOTING_FORMATS.has(item)) {
       throw new Error(`Unsupported shooting format: ${String(item)}`);
     }
     return item;
   });
-  return formats.length > 0 ? formats : ["talking"];
+  return formats.length > 0 ? [...new Set(formats)] : ["talking"];
 }
 
 async function readJson(filePath, fallback) {

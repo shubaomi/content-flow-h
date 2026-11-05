@@ -146,9 +146,10 @@ async function readJsonFile<T>(dir: FileSystemDirectoryHandle, filename: string,
   try {
     const fileHandle = await dir.getFileHandle(filename, { create: false })
     const file = await fileHandle.getFile()
-    return JSON.parse(await file.text()) as T
-  } catch {
-    return fallback
+    return JSON.parse((await file.text()).replace(/^\uFEFF/, '')) as T
+  } catch (e) {
+    if (isNotFoundError(e)) return fallback
+    throw new Error(`无法读取 ${dir.name}/${filename}，未用空数据替代。请确认目录权限和文件内容。`, { cause: e })
   }
 }
 

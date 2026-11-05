@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react'
+import { Link } from 'react-router-dom'
 import {
   DndContext, DragOverlay, PointerSensor, KeyboardSensor,
   useSensor, useSensors, type DragEndEvent, type DragStartEvent, type DragOverEvent,
@@ -335,6 +336,13 @@ export function Kanban() {
       </div>
 
       {/* Board */}
+      {videos.length === 0 && (
+        <div role="status" style={{ padding: '10px 24px', color: 'var(--text-secondary)', fontSize: 13 }}>
+          当前数据目录没有视频。{' '}
+          <button type="button" onClick={() => void useAppStore.getState().loadData()}>重新读取</button>
+          {' · '}<Link to="/settings">检查数据目录</Link>
+        </div>
+      )}
       <DndContext
         sensors={sensors}
         onDragStart={({ active }: DragStartEvent) => setActiveVideo(videos.find(v => v.id === active.id) ?? null)}

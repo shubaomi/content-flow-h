@@ -23,7 +23,7 @@ try {
     scriptMarkdown: "第一版口播稿",
     thumbnailNote: "第一版封面",
     notes: "第一版备注",
-    shootingFormats: ["talking"],
+    shootingFormats: ["talking", "screen-capture", "whiteboard-overlay"],
     viewpointSource: {
       source: { creatorName: "Builder A", platform: "RSS", url: "https://example.com/source" },
       originalThesis: "先验证需求，再决定是否产品化。",
@@ -49,6 +49,7 @@ try {
   assert.equal(first.sourceHash, sha256(normalizeHashInput(firstImportText)));
 
   const videos = await readJson("videos.json");
+  assert.deepEqual(videos[0].shootingFormats, ["talking", "demo"]);
   videos[0].status = "filming";
   videos[0].statusHistory.push({ status: "filming", changedAt: "2026-07-01T09:00:00.000Z" });
   await writeDataJson("videos.json", videos);
