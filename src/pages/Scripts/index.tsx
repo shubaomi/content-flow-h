@@ -608,6 +608,9 @@ export function Scripts() {
                     key={selectedId}
                     content={editorContent}
                     onChange={handleContentChangeWithDetection}
+                    approvedVoiceEdit={selectedScript.approvedVoiceEdit}
+                    draftSaved={saveState === 'saved' || saveState === 'idle'}
+                    onVoiceEdit={approvedVoiceEdit => updateScript(selectedScript.id, { approvedVoiceEdit })}
                     highlightRange={highlightRange}
                   />
                   {findings.length > 0 && (

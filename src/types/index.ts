@@ -135,6 +135,7 @@ export interface Topic {
 }
 
 export interface Script {
+  approvedVoiceEdit?: { original: string; text: string; approvedAt: string; publicSafe: true } | null
   id: string
   videoId?: string
   topicId?: string
