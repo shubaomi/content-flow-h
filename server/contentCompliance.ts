@@ -68,7 +68,7 @@ async function reviewWithAi(content: string, policy: PolicyPack) {
   try {
     const client = getClient()
     const response = await client.chat.completions.create({
-      model: process.env.CONTENT_RISK_MODEL || 'deepseek-chat',
+      model: process.env.CONTENT_RISK_MODEL || 'deepseek-flash',
       messages: [
         { role: 'system', content: buildSystemPrompt(policy) },
         { role: 'user', content: `请检查以下短视频逐字稿。只返回 JSON object。\n\n${content}` },

@@ -88,8 +88,8 @@ npm run vault:import-packet -- --date 2026-06-27
 DEEPSEEK_API_KEY=你的API密钥
 DEEPSEEK_BASE_URL=https://api.deepseek.com
 HONGRUN_CONTENT_VAULT_DIR=E:\Projects\hongrun-content-vault
-# 可选，默认 deepseek-chat
-CONTENT_RISK_MODEL=deepseek-chat
+# 可选，默认 deepseek-flash
+CONTENT_RISK_MODEL=deepseek-flash
 ```
 
 风险规则优先读取 vault 的 `policies/platform-compliance/index.json`，确保 Psychelog 生成阶段与 ContentFlow 录制前复检使用同一规则版本。没有配置 DeepSeek 或请求失败时，系统会执行本地确定性规则：高风险仍会阻止推进，未发现高风险时明确标为“需要人工确认”，不会伪装成已通过。逐字稿修改后，原报告会标记为过期；重新检测前不能推进到拍摄中。报告只做发布前风险分流，最终成片仍需人工确认素材版权、AI 生成标识和各平台发布文案。
