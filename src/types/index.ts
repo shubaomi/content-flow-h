@@ -237,6 +237,7 @@ export interface ContentFlowStateSnapshot {
     complianceStatus?: ComplianceStatus
   }>
   candidateVideos?: ContentFlowStateSnapshot['activeVideos']
+  readyReserveVideos?: ContentFlowStateSnapshot['activeVideos']
   stuckItems: Array<{
     id: string
     title: string

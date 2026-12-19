@@ -84,6 +84,10 @@ export function buildContentFlowSnapshot(data: AppData): ContentFlowStateSnapsho
   const generatedAt = new Date().toISOString()
   const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000
   const fourteenDaysAgo = Date.now() - 14 * 24 * 60 * 60 * 1000
+  const readyReserveVideos = data.videos
+    .filter(video => video.productionState === 'ready_reserve' && ['topic', 'scripting', 'review'].includes(video.status))
+    .filter(video => video.complianceStatus !== 'blocked' && !['failed', 'manual_decision', 'blocked'].includes(video.qualityStatus ?? ''))
+    .map(toVideoEvidence)
   const activeVideos = data.videos
     .filter(video => activeStatuses.has(video.status))
     .filter(video => video.productionState === 'daily_focus' || video.productionState === 'in_production' || video.status === 'filming' || video.status === 'editing')
@@ -119,11 +123,12 @@ export function buildContentFlowSnapshot(data: AppData): ContentFlowStateSnapsho
       pendingCoverCount: activeVideos.filter(video => !video.hasCoverPortrait && !video.hasCoverLandscape).length,
       platformStatusCounts,
       candidateCount: candidateVideos.length,
-      readyReserveCount: data.videos.filter(video => activeStatuses.has(video.status) && video.productionState === 'ready_reserve').length,
+      readyReserveCount: readyReserveVideos.length,
       dailyFocusCount: activeVideos.filter(video => video.productionState === 'daily_focus').length,
       inProductionCount: activeVideos.filter(video => video.status === 'filming' || video.status === 'editing').length,
     },
     activeVideos,
+    readyReserveVideos,
     candidateVideos,
     stuckItems: activeVideos.filter(video => video.status === 'topic' || video.status === 'scripting'),
     recentlyPublished,
