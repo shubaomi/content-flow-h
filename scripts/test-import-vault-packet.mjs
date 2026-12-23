@@ -242,6 +242,27 @@ try {
   assert.equal(discarded.skipped, true);
   assert.equal(discarded.reason, "packet-discarded");
 
+  const legacy = {
+    topicTitle: "历史演示", videoTitle: "历史演示", scriptMarkdown: "候选脚本",
+    shootingFormats: ["screen-recording", "diagram", "demo"],
+    productionDisposition: { status: "failed" }, complianceStatus: "manual-review",
+  };
+  await writeImport(legacy, { date: "2026-07-09", crlf: true });
+  const result = await runImport("2026-07-09");
+  const recovered = (await readJson("videos.json")).find(item => item.id === result.videoId);
+  assert.equal(recovered.productionState, "candidate");
+  assert.equal(recovered.complianceStatus, "manual-review");
+  assert.deepEqual(recovered.shootingFormats, ["demo"]);
+  assert.match(recovered.notes, /diagram/u);
+  assert.equal((await runImport("2026-07-09")).idempotent, true);
+  await writeImport({ ...legacy, shootingFormats: ["portrait", "future-shot"] }, { date: "2026-07-10" });
+  const other = await runImport("2026-07-10");
+  const extra = (await readJson("videos.json")).find(item => item.id === other.videoId);
+  assert.deepEqual(extra.shootingFormats, ["portrait"]);
+  assert.match(extra.notes, /future-shot/u);
+  await writeImport({ ...legacy, shootingFormats: [{}] }, { date: "2026-07-11" });
+  await assert.rejects(runImport("2026-07-11"), /shooting format/iu);
+
   console.log(JSON.stringify({
     ok: true,
     first,

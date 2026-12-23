@@ -309,6 +309,8 @@ function parseContentFlowImport(input) {
   const payload = readRecord(source.contentFlowImport ?? source);
   const commercialIntent = readCommercialIntent(payload.commercialIntent ?? source.commercialIntent);
   const viewpointSource = readViewpointSource(payload.viewpointSource ?? source.viewpointSource);
+  const { formats, note } = readShootingFormats(payload.shootingFormats);
+  const notes = [readOptionalString(payload, "notes"), note].filter(Boolean).join("\n");
   return {
     topicTitle: readRequiredString(payload, "topicTitle"),
     videoTitle: readRequiredString(payload, "videoTitle"),
@@ -316,10 +318,10 @@ function parseContentFlowImport(input) {
     scriptMarkdown: readRequiredString(payload, "scriptMarkdown"),
     thumbnailNote: readOptionalString(payload, "thumbnailNote"),
     notes: appendViewpointSourceNote(
-      appendCommercialIntentNote(readOptionalString(payload, "notes"), commercialIntent),
+      appendCommercialIntentNote(notes, commercialIntent),
       viewpointSource,
     ),
-    shootingFormats: readShootingFormats(payload.shootingFormats),
+    shootingFormats: formats,
     commercialIntent,
     packetIdentity: readPacketIdentity(payload.packetIdentity ?? source.identity ?? source.packetIdentity),
     productionDisposition: readProductionDisposition(payload.productionDisposition ?? source.productionDisposition),
@@ -555,17 +557,25 @@ function appendPacketReviewNote(notes, review) {
   return [text, block].filter(Boolean).join("\n\n") || undefined;
 }
 
-function readShootingFormats(value) {
-  if (value === undefined) return ["talking"];
+function readShootingFormats(value = []) {
   if (!Array.isArray(value)) throw new Error("shootingFormats must be an array");
-  const formats = value.map((item) => {
-    if (item === "screen-capture" || item === "whiteboard-overlay") return "demo";
-    if (typeof item !== "string" || !VALID_SHOOTING_FORMATS.has(item)) {
-      throw new Error(`Unsupported shooting format: ${String(item)}`);
+  const formats = new Set();
+  const hints = new Set();
+  for (const item of value) {
+    if (typeof item !== "string" || !/^[\w-]{1,64}$/u.test(item)) {
+      throw new Error("Invalid shooting format");
     }
-    return item;
-  });
-  return formats.length > 0 ? [...new Set(formats)] : ["talking"];
+    if (VALID_SHOOTING_FORMATS.has(item)) {
+      formats.add(item);
+    } else {
+      if (["screen-recording", "screen-capture", "whiteboard-overlay"].includes(item)) formats.add("demo");
+      hints.add(item);
+    }
+  }
+  return {
+    formats: formats.size ? [...formats] : ["talking"],
+    note: hints.size ? "原始画面提示（请核对） " + [...hints].join("、") : "",
+  };
 }
 
 async function readJson(filePath, fallback) {
