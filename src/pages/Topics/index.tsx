@@ -1,3 +1,4 @@
+import { productionQueues } from '@/services/production'
 import { useState, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAppStore } from '@/store/appStore'
@@ -63,7 +64,7 @@ export function Topics() {
     return topics.filter(t => t.status === filterStatus)
   }, [topics, filterStatus])
   const candidateVideos = useMemo(
-    () => videos.filter(video => video.productionState === 'candidate' && video.status !== 'archived'),
+    () => productionQueues(videos).candidates,
     [videos],
   )
   const restorableVideos = useMemo(

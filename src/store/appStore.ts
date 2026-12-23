@@ -1,3 +1,4 @@
+import { isInProduction, productionQueues } from '@/services/production'
 import { create } from 'zustand'
 import { immer } from 'zustand/middleware/immer'
 import type { AppData, Video, Topic, Script, Tag, VideoMetrics, AppSettings, VideoStatus, Platform, PlatformPublish, TransitionKey, DouyinRawRecord, ShipinhaoRawRecord, XiaohongshuRawRecord, VideoRelation, ContentFlowImportPayload, ContentProductionState } from '@/types'
@@ -81,6 +82,16 @@ interface AppState {
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null
 let pendingSave = false
+
+const isReplaceableFocus = (video: Video) => isInProduction(video) && video.productionState === 'daily_focus'
+  && video.status !== 'filming' && video.status !== 'editing'
+
+function confirmFocusChange(active: Video[]) {
+  const prior = active.filter(isReplaceableFocus)
+  return !prior.length || (typeof window !== 'undefined' && window.confirm(
+    `将原主推「${prior.map(video => video.title).join('、')}」转入备拍并采用新内容吗？`,
+  ))
+}
 
 const productionStateForImport = (
   disposition?: string,
@@ -432,19 +443,17 @@ export const useAppStore = create<AppState>()(
       const currentData = get().data
       const currentVideo = currentData?.videos.find(video => video.id === id)
       const productionStatuses = new Set<VideoStatus>(['scripting', 'review', 'filming', 'editing'])
-      const entersProduction = productionStatuses.has(status) && currentVideo?.productionState === 'candidate'
-      const activeProductionCount = currentData?.videos.filter(video => (
-        video.productionState === 'daily_focus'
-        || video.productionState === 'in_production'
-        || video.status === 'filming'
-        || video.status === 'editing'
-      )).length ?? 0
-      if (entersProduction && activeProductionCount >= 2 && !options?.overrideWipLimit) {
+      const entersProduction = productionStatuses.has(status) && currentVideo?.productionState === 'candidate' && !isInProduction(currentVideo)
+      const { active } = productionQueues(currentData?.videos ?? [])
+      const activeProductionCount = active.length
+      const startsWork = currentVideo && !isInProduction(currentVideo) && (entersProduction || status === 'filming' || status === 'editing')
+      if (startsWork && activeProductionCount >= 2 && !options?.overrideWipLimit) {
         const confirmed = typeof window !== 'undefined' && window.confirm(
           `制作中已有 ${activeProductionCount} 条内容，建议先完成或归档一条。仍要把这条加入制作中吗？`,
         )
         if (!confirmed) return false
       }
+      if (entersProduction && !confirmFocusChange(active)) return false
       set(s => {
         if (!s.data) return
         const v = s.data.videos.find(v => v.id === id)
@@ -453,7 +462,7 @@ export const useAppStore = create<AppState>()(
         v.status = status
         if (entersProduction) {
           for (const item of s.data.videos) {
-            if (item.id !== v.id && item.productionState === 'daily_focus' && item.status !== 'filming' && item.status !== 'editing') {
+            if (item.id !== v.id && isReplaceableFocus(item)) {
               item.productionState = 'ready_reserve'
               item.updatedAt = updatedAt
             }
@@ -502,9 +511,10 @@ export const useAppStore = create<AppState>()(
       if (uniqueIds.length === 0) return false
       const data = get().data
       if (!data) return false
-      const candidates = data.videos.filter(video => uniqueIds.includes(video.id) && video.productionState === 'candidate')
-      if (candidates.length === 0) return false
-      const activeCount = data.videos.filter(video => video.productionState === 'daily_focus' || video.productionState === 'in_production').length
+      const queues = productionQueues(data.videos)
+      const candidates = queues.candidates.filter(video => uniqueIds.includes(video.id))
+      if (candidates.length === 0 || !confirmFocusChange(queues.active)) return false
+      const activeCount = queues.active.length
       if (activeCount >= 2 && !options?.overrideWipLimit) {
         const confirmed = typeof window !== 'undefined' && window.confirm(
           `制作中已有 ${activeCount} 条内容。仍要采用所选候选吗？第一条会成为今日焦点，其余进入备拍。`,
@@ -515,7 +525,7 @@ export const useAppStore = create<AppState>()(
         if (!s.data) return
         const updatedAt = now()
         for (const item of s.data.videos) {
-          if (item.productionState === 'daily_focus' && item.status !== 'filming' && item.status !== 'editing') {
+          if (isReplaceableFocus(item)) {
             item.productionState = 'ready_reserve'
             item.updatedAt = updatedAt
           }
@@ -546,7 +556,7 @@ export const useAppStore = create<AppState>()(
         if (!s.data) return
         const updatedAt = now()
         for (const video of s.data.videos) {
-          if (!uniqueIds.has(video.id) || video.productionState !== 'candidate') continue
+          if (!uniqueIds.has(video.id) || video.productionState !== 'candidate' || isInProduction(video) || ['published', 'archived'].includes(video.status)) continue
           video.status = 'archived'
           video.productionState = 'closed'
           video.statusHistory.push({ status: 'archived', changedAt: updatedAt })

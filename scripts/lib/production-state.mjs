@@ -35,12 +35,12 @@ export function videoStatusForProductionState(productionState) {
 }
 
 export function summarizeProductionWip(videos, maxInProduction = 2) {
-  const inProductionCount = Array.isArray(videos)
-    ? videos.filter((video) => (
-      IN_PRODUCTION_STATUSES.has(video?.status)
-      || ACTIVE_PRODUCTION_STATES.has(video?.productionState)
-    )).length
-    : 0;
+  const rows = Array.isArray(videos) ? videos.filter(Boolean) : [];
+  const unique = new Map(rows.map(video => [video.id || video, video]));
+  const inProductionCount = [...unique.values()].filter(video =>
+    !CLOSED_STATUSES.has(video.status) && video.productionState !== "closed"
+    && (IN_PRODUCTION_STATUSES.has(video.status) || ACTIVE_PRODUCTION_STATES.has(video.productionState))
+  ).length;
 
   return {
     inProductionCount,

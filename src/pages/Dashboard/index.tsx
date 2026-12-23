@@ -1,3 +1,4 @@
+import { productionQueues } from '@/services/production'
 import { useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAppStore } from '@/store/appStore'
@@ -9,24 +10,19 @@ export function Dashboard() {
   const navigate = useNavigate()
   const videos = useAppStore(state => state.data?.videos ?? [])
 
-  const dailyFocus = useMemo(
-    () => videos.find(video => video.productionState === 'daily_focus' && !['published', 'archived'].includes(video.status)),
-    [videos],
-  )
-  const inProduction = useMemo(
-    () => videos.filter(video => video.productionState === 'in_production' || video.status === 'filming' || video.status === 'editing'),
-    [videos],
-  )
-  const reserveCount = videos.filter(video => video.productionState === 'ready_reserve' && !['published', 'archived'].includes(video.status)).length
-  const candidateCount = videos.filter(video => video.productionState === 'candidate' && video.status !== 'archived').length
-  const activeCount = inProduction.length + (dailyFocus ? 1 : 0)
+  const { active, reserves, candidates } = useMemo(() => productionQueues(videos), [videos])
+  const dailyFocus = active.find(video => video.productionState === 'daily_focus' && !['filming', 'editing'].includes(video.status))
+  const inProduction = active.filter(video => video !== dailyFocus)
+  const reserveCount = reserves.length
+  const candidateCount = candidates.length
+  const activeCount = active.length
   const nextAction = dailyFocus
     ? dailyFocus.status === 'review' ? '先完成终稿审核，再推进到拍摄。'
       : dailyFocus.status === 'scripting' ? '先把口播稿改到可以自然说出口。'
         : dailyFocus.status === 'filming' ? '完成录制并把素材推进到剪辑。'
           : dailyFocus.status === 'editing' ? '完成剪辑、发布并补录平台数据。'
             : '打开今日焦点，完成它的下一步。'
-    : candidateCount > 0 ? '从候选库存采用一条，作为今日焦点。' : '等待新的内容包同步，或手动补充一个生产灵感。'
+    : activeCount > 0 ? '先推进正在制作的内容。' : candidateCount > 0 ? '从候选库存采用一条，作为今日焦点。' : '等待新的内容包同步，或手动补充一个生产灵感。'
 
   return (
     <PageContainer title="今日制作" subtitle={formatDate(new Date().toISOString())}>
@@ -35,7 +31,7 @@ export function Dashboard() {
           <p style={{ fontSize: 11, fontWeight: 700, color: 'var(--accent)', marginBottom: 8 }}>当前下一步</p>
           <h2 style={{ fontSize: 22, lineHeight: 1.35, fontWeight: 700, color: 'var(--text-primary)' }}>{nextAction}</h2>
           <p style={{ marginTop: 8, fontSize: 12, color: activeCount > 2 ? 'var(--danger)' : 'var(--text-secondary)' }}>
-            制作中 {activeCount}/2 · 候选 {candidateCount} · 备拍 {reserveCount}
+            在制品 {activeCount}/2 · 候选 {candidateCount} · 备拍 {reserveCount}
             {activeCount > 2 ? ' · 建议先完成或归档一条' : ''}
           </p>
         </section>
@@ -60,7 +56,7 @@ export function Dashboard() {
         </section>
 
         <section style={{ padding: '22px 0' }}>
-          <p style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-secondary)', marginBottom: 12 }}>正在拍摄或剪辑</p>
+          <p style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-secondary)', marginBottom: 12 }}>其他在制内容</p>
           {inProduction.length === 0 ? (
             <p style={{ fontSize: 13, color: 'var(--text-tertiary)' }}>暂无。先把今日焦点审核到可以录制。</p>
           ) : inProduction.map(video => (

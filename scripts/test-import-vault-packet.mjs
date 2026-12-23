@@ -203,6 +203,27 @@ try {
   assert.equal(repeated.imported, "unchanged");
   assert.equal(repeated.idempotent, true);
 
+  const confirmed = await readJson("videos.json");
+  const locked = confirmed.find(item => item.id === promotedVideo.id);
+  Object.assign(locked, { editorialStatus: "passed", complianceStatus: "blocked", updatedAt: "2026-07-03T10:00:00Z" });
+  await writeDataJson("videos.json", confirmed);
+  const revision = {
+    topicTitle: "Revision", videoTitle: "Revision", scriptMarkdown: "Revised",
+    shootingFormats: ["talking"],
+    packetIdentity: { packetId: locked.packetId, packetVersion: 2, contentHash: "new" },
+    productionDisposition: { status: "auto_ready", productionLayer: "candidate" },
+  };
+  await writeImport(revision, { date: "2026-07-03" });
+  await runImport("2026-07-03");
+  const after = (await readJson("videos.json")).find(item => item.id === locked.id);
+  for (const field of ["status", "productionState", "qualityStatus", "editorialStatus", "complianceStatus", "updatedAt", "statusHistory"]) {
+    assert.deepEqual(after[field], locked[field], field);
+  }
+  await writeImport({ ...revision, packetIdentity: { ...revision.packetIdentity, packetId: "next" },
+    productionDisposition: { status: "user_promoted", productionLayer: "daily_focus" } }, { date: "2026-07-06" });
+  await runImport("2026-07-06");
+  assert.equal((await readJson("videos.json")).find(item => item.id === locked.id).productionState, "daily_focus");
+
   const videoCountBeforeIncomplete = (await readJson("videos.json")).length;
   await writeImport({
     contentFlowImport: {

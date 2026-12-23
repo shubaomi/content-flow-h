@@ -11,7 +11,6 @@ import {
 import { validateVaultRuntimeContract } from "./lib/runtime-contract-validation.mjs";
 
 const VALID_SHOOTING_FORMATS = new Set(["landscape", "portrait", "talking", "demo", "talking_demo"]);
-const IMPORT_RESETTABLE_STATUSES = new Set(["topic", "scripting", "review"]);
 const PROTECTED_USER_WORK_STATUSES = new Set(["filming", "editing", "published", "archived"]);
 const CLOSED_DISPOSITION_STATUSES = new Set(["rejected", "skipped", "discarded"]);
 
@@ -154,7 +153,10 @@ async function importPacket({ dataDir, payload, packetReview, importRelativePath
     };
   }
 
-  const desiredProductionState = productionStateForDisposition(productionGate.status);
+  // A refreshed packet does not authorize replacing a local production decision.
+  const locked = !isNewVideo && (["daily_focus", "ready_reserve", "in_production", "closed"].includes(video.productionState)
+    || PROTECTED_USER_WORK_STATUSES.has(video.status) || ["scripting", "review"].includes(video.status));
+  const desiredProductionState = locked ? video.productionState : productionStateForDisposition(productionGate.status);
   const desiredStatus = videoStatusForProductionState(desiredProductionState);
 
   if (!video) {
@@ -216,7 +218,7 @@ async function importPacket({ dataDir, payload, packetReview, importRelativePath
   }
 
   const wordCount = payload.scriptMarkdown.replace(/\s+/g, "").length;
-  const nextStatus = isNewVideo || IMPORT_RESETTABLE_STATUSES.has(video.status) ? desiredStatus : video.status || desiredStatus;
+  const nextStatus = locked ? video.status : desiredStatus;
   const statusChanged = video.status !== nextStatus;
   const currentScriptPath = path.join(dataDir, "scripts", `${script.id}.md`);
   const currentScript = isNewVideo ? "" : await readText(currentScriptPath, "");
@@ -224,14 +226,14 @@ async function importPacket({ dataDir, payload, packetReview, importRelativePath
   const importedScriptHash = String(video.importedScriptHash || "").replace(/^sha256:/u, "");
   const hasManualScriptChanges = Boolean(currentScriptHash && importedScriptHash && currentScriptHash !== importedScriptHash);
   const protectUserWork = !isNewVideo && (
-    PROTECTED_USER_WORK_STATUSES.has(video.status) || hasManualScriptChanges
+    locked || hasManualScriptChanges
   );
 
   if (!protectUserWork) {
     topic.title = payload.topicTitle;
     topic.description = payload.videoDescription;
   }
-  topic.status = topic.status === "done"
+  topic.status = locked || topic.status === "done"
     ? topic.status
     : desiredProductionState === "candidate" ? "inspiration" : "in_progress";
   topic.inspiration = appendImportMarker(protectUserWork ? topic.inspiration : payload.notes, importMarker, sourceHash);
@@ -248,10 +250,12 @@ async function importPacket({ dataDir, payload, packetReview, importRelativePath
   video.topicId = topic.id;
   video.scriptId = script.id;
   video.notes = appendImportMarker(protectUserWork ? video.notes : payload.notes, importMarker, sourceHash);
-  Object.assign(video, videoPacketMetadata(payload, packetReview, desiredProductionState));
-  video.productionState = productionStateForVideoStatus(video.status, video.productionState);
-  video.importedScriptHash = `sha256:${sha256(normalizeHashInput(payload.scriptMarkdown))}`;
-  video.updatedAt = timestamp;
+  if (!locked) {
+    Object.assign(video, videoPacketMetadata(payload, packetReview, desiredProductionState));
+    video.productionState = productionStateForVideoStatus(video.status, video.productionState);
+    video.updatedAt = timestamp;
+  }
+  if (!protectUserWork) video.importedScriptHash = `sha256:${sha256(normalizeHashInput(payload.scriptMarkdown))}`;
   if (statusChanged) {
     video.statusHistory = [...(video.statusHistory || []), { status: nextStatus, changedAt: timestamp }];
   }
@@ -280,9 +284,6 @@ async function importPacket({ dataDir, payload, packetReview, importRelativePath
     await writeFile(currentScriptPath, payload.scriptMarkdown, "utf8");
   }
 
-  if (desiredProductionState === "daily_focus") {
-    demotePreviousDailyFocus(videos, video.id, timestamp);
-  }
   await writeJson(topicsPath, topics);
   await writeJson(videosPath, videos);
   await writeJson(scriptsPath, scripts);
@@ -434,15 +435,6 @@ function videoPacketMetadata(payload, packetReview, portfolioProductionState) {
 function importedSourceHash(video) {
   const match = String(video?.notes || "").match(/Source-Hash: sha256:([a-f0-9]{64})/u);
   return match?.[1] || "";
-}
-
-function demotePreviousDailyFocus(videos, currentVideoId, timestamp) {
-  for (const item of videos) {
-    if (item.id === currentVideoId || item.productionState !== "daily_focus") continue;
-    if (PROTECTED_USER_WORK_STATUSES.has(item.status)) continue;
-    item.productionState = "ready_reserve";
-    item.updatedAt = timestamp;
-  }
 }
 
 async function preserveScriptVersion({ dataDir, script, content, source, timestamp }) {

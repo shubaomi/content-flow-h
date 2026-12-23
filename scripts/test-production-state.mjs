@@ -82,4 +82,11 @@ assert.deepEqual(summarizeProductionWip([
   overLimit: true,
 });
 
+assert.equal(summarizeProductionWip([
+  { id: "same", status: "filming", productionState: "daily_focus" },
+  { id: "same", status: "filming" },
+  { id: "done", status: "published", productionState: "daily_focus" },
+  { id: "closed", status: "editing", productionState: "closed" },
+]).inProductionCount, 1);
+
 console.log("ContentFlow production state tests passed.");

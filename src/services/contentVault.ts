@@ -1,3 +1,4 @@
+import { productionQueues, pendingCover } from './production'
 import type {
   AppData,
   ContentFlowImportPayload,
@@ -10,7 +11,6 @@ import type {
 import { ALL_SHOOTING_FORMATS } from '@/types'
 
 const formatSet = new Set<string>(ALL_SHOOTING_FORMATS)
-const activeStatuses = new Set<VideoStatus>(['topic', 'scripting', 'review', 'filming', 'editing'])
 const closedDispositionStatuses = new Set(['rejected', 'skipped', 'discarded'])
 
 export function parseContentFlowImport(input: unknown): ContentFlowImportPayload {
@@ -84,18 +84,10 @@ export function buildContentFlowSnapshot(data: AppData): ContentFlowStateSnapsho
   const generatedAt = new Date().toISOString()
   const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000
   const fourteenDaysAgo = Date.now() - 14 * 24 * 60 * 60 * 1000
-  const readyReserveVideos = data.videos
-    .filter(video => video.productionState === 'ready_reserve' && ['topic', 'scripting', 'review'].includes(video.status))
-    .filter(video => video.complianceStatus !== 'blocked' && !['failed', 'manual_decision', 'blocked'].includes(video.qualityStatus ?? ''))
-    .map(toVideoEvidence)
-  const activeVideos = data.videos
-    .filter(video => activeStatuses.has(video.status))
-    .filter(video => video.productionState === 'daily_focus' || video.productionState === 'in_production' || video.status === 'filming' || video.status === 'editing')
-    .map(toVideoEvidence)
-  const candidateVideos = data.videos
-    .filter(video => activeStatuses.has(video.status))
-    .filter(video => video.productionState === 'candidate' || (!video.productionState && video.status !== 'filming' && video.status !== 'editing'))
-    .map(toVideoEvidence)
+  const { open, active, candidates, reserves } = productionQueues(data.videos)
+  const readyReserveVideos = reserves.map(toVideoEvidence)
+  const activeVideos = active.map(toVideoEvidence)
+  const candidateVideos = candidates.map(toVideoEvidence)
 
   const recentlyPublished = data.videos
     .filter(video => video.status === 'published')
@@ -115,17 +107,17 @@ export function buildContentFlowSnapshot(data: AppData): ContentFlowStateSnapsho
     source: 'content-flow-h',
     generatedAt,
     summary: {
-      readyToRecordCount: data.videos.filter(video => video.status === 'filming').length,
-      scriptingCount: data.videos.filter(video => video.status === 'scripting' || video.status === 'review').length,
-      editingCount: data.videos.filter(video => video.status === 'editing').length,
+      readyToRecordCount: open.filter(video => video.status === 'filming').length,
+      scriptingCount: open.filter(video => video.status === 'scripting' || video.status === 'review').length,
+      editingCount: open.filter(video => video.status === 'editing').length,
       publishedLast7Days: recentlyPublished.length,
       activeVideoCount: activeVideos.length,
-      pendingCoverCount: activeVideos.filter(video => !video.hasCoverPortrait && !video.hasCoverLandscape).length,
+      pendingCoverCount: active.filter(pendingCover).length,
       platformStatusCounts,
       candidateCount: candidateVideos.length,
       readyReserveCount: readyReserveVideos.length,
       dailyFocusCount: activeVideos.filter(video => video.productionState === 'daily_focus').length,
-      inProductionCount: activeVideos.filter(video => video.status === 'filming' || video.status === 'editing').length,
+      inProductionCount: activeVideos.length,
     },
     activeVideos,
     readyReserveVideos,
@@ -144,6 +136,7 @@ function toVideoEvidence(video: Video) {
     topicId: video.topicId,
     scriptId: video.scriptId,
     importMarker: extractImportMarker(video.notes),
+    importHash: video.notes?.match(/Source-Hash:\s*sha256:([a-f0-9]{64})/u)?.[1] ?? '',
     importDate: extractImportDate(video.notes),
     nextAction: nextActionForStatus(video.status),
     shootingFormats: video.shootingFormats ?? [],
@@ -163,7 +156,8 @@ function toVideoEvidence(video: Video) {
     statusHistory: video.statusHistory.slice(-6),
     createdAt: video.createdAt,
     updatedAt: video.updatedAt,
-    productionState: video.status === 'filming' || video.status === 'editing' ? 'in_production' : video.productionState,
+    productionState: video.productionState === 'closed' ? 'closed' as const
+      : video.status === 'filming' || video.status === 'editing' ? 'in_production' as const : video.productionState,
     qualityStatus: video.qualityStatus,
     packetId: video.packetId,
     packetVersion: video.packetVersion,

@@ -208,6 +208,7 @@ export interface ContentFlowStateSnapshot {
     topicId?: string
     scriptId?: string
     importMarker?: string
+    importHash?: string
     importDate?: string
     nextAction: string
     shootingFormats: ShootingFormat[]
@@ -257,6 +258,7 @@ export interface ContentFlowStateSnapshot {
     title: string
     status: VideoStatus
     importMarker?: string
+    importHash?: string
     importDate?: string
     platforms: Platform[]
     platformStatuses?: Array<{
